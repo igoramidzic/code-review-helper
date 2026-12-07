@@ -56,7 +56,8 @@ export async function fetchSession(reload = false): Promise<SessionData> {
   return request<SessionData>(`/api/session${reload ? '?reload=1' : ''}`);
 }
 
-export async function persistState(sha: string, state: WalkthroughState): Promise<void> {
+/** `flush` is for the moment the page goes away: the request must outlive the document. */
+export async function persistState(sha: string, state: WalkthroughState, flush = false): Promise<void> {
   if (isExport) {
     try {
       localStorage.setItem(localKey(sha), JSON.stringify(state));
@@ -65,7 +66,7 @@ export async function persistState(sha: string, state: WalkthroughState): Promis
     }
     return;
   }
-  await request('/api/state', { method: 'PUT', body: JSON.stringify(state) });
+  await request('/api/state', { method: 'PUT', body: JSON.stringify(state), ...(flush ? { keepalive: true } : {}) });
 }
 
 const tokenCache = new Map<string, Promise<FileTokens | null>>();

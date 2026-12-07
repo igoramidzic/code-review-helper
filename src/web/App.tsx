@@ -115,14 +115,27 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
 
   // Save progress shortly after it changes; it is keyed by the head SHA.
   const firstSave = useRef(true);
+  const unsaved = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (firstSave.current) {
       firstSave.current = false;
       return;
     }
-    const timer = setTimeout(() => void persistState(wt.meta.head.sha, { ...progress, current }).catch(() => undefined), 250);
+    const save = (flush = false) => {
+      unsaved.current = null;
+      void persistState(wt.meta.head.sha, { ...progress, current }, flush).catch(() => undefined);
+    };
+    unsaved.current = () => save(true);
+    const timer = setTimeout(save, 250);
     return () => clearTimeout(timer);
   }, [progress, current, wt.meta.head.sha]);
+
+  // A reload or a closed tab inside the 250 ms above must not lose the position.
+  useEffect(() => {
+    const flush = () => unsaved.current?.();
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
 
   const go = useCallback(
     (id: string) => {

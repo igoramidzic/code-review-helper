@@ -4,12 +4,15 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { SourceSpec } from '../core/changeset';
 import { ChangeSetError, findRoot, loadChangeSet } from '../core/changeset';
+import { describeConfig, loadConfig } from '../core/config';
 import { GitError } from '../core/git';
 import type { Harness } from '../core/install';
 import { HARNESSES, runInstall } from '../core/install';
 import { packageVersion } from '../core/paths';
 import { readContextFile, runPrepare } from '../core/prepare';
+import { createQaService, listOpenQuestions } from '../core/qa-service';
 import { formatValidation, runValidate } from '../core/validate';
+import { ProviderError, createProvider } from '../providers';
 import { startServer } from '../server/server';
 import { annotateFile } from '../shared/render';
 import { walkthroughJsonSchema } from '../shared/schema';
@@ -71,12 +74,27 @@ anchor nor listed in "mechanical", or if a range points at lines that are not in
 
   --snap   Move range endpoints that sit between hunks onto the nearest diff line, rewrite the file, then validate
   --json   Print the result as JSON`,
-  view: `crh view [--port <n>] [--no-open]
+  view: `crh view [--port <n>] [--no-open] [--provider <name>] [--model <id>]
 
 Starts a local server on 127.0.0.1 (random free port unless --port is given) and prints a URL
-containing a one-time token. Nothing is sent anywhere else.
+containing a one-time token. Nothing leaves the machine unless you configured a model provider
+for questions ("crh config" shows what is configured).
 
-  --no-open   Do not try to open the browser; just print the URL`,
+  --no-open          Do not try to open the browser; just print the URL
+  --provider <name>  Answer questions with: file-bridge (default), command, anthropic, openai-compatible
+  --model <id>       Model for that provider`,
+  questions: `crh questions [--json]
+
+Lists the questions a reviewer asked in the viewer that have no answer yet. Each is a
+self-contained file in .review/questions/; an agent answers by writing .review/answers/<id>.md.`,
+  config: `crh config [--provider <name>] [--model <id>]
+
+Shows which provider would be used, where that choice came from, and whether a key is available.
+Never prints a key.
+
+Settings are read from ~/.config/code-review-helper/config.json (or the file named by CRH_CONFIG),
+then .review/config.json (provider name, model and limits only), then CRH_PROVIDER, CRH_MODEL,
+CRH_COMMAND, CRH_BASE_URL and CRH_API_KEY.`,
   schema: `crh schema [--write <file>]
 
 Prints the JSON Schema of walkthrough.json, or writes it to a file.`,
@@ -98,6 +116,8 @@ interface Flags {
   'context-file'?: string;
   'part-lines'?: string;
   harness?: string;
+  provider?: string;
+  model?: string;
   help?: boolean;
   version?: boolean;
 }
@@ -125,6 +145,8 @@ function parse(argv: string[]): { command: string | undefined; flags: Flags; res
         'context-file': { type: 'string' },
         'part-lines': { type: 'string' },
         harness: { type: 'string' },
+        provider: { type: 'string' },
+        model: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -177,8 +199,12 @@ async function commandValidate(flags: Flags, root: string, cwd: string): Promise
 
 async function commandView(flags: Flags, root: string, cwd: string): Promise<number> {
   const spec = specFromFlags(flags, cwd);
+  const config = await resolveConfig(flags, root);
+  const provider = await createProvider(config, root);
+  const qa = createQaService({ root, provider });
   const server = await startServer({
     root,
+    qa,
     ...(flags.walkthrough ? { walkthroughPath: path.resolve(cwd, flags.walkthrough) } : {}),
     ...(spec ? { spec } : {}),
     ...(flags.port ? { port: Number(flags.port) } : {}),
@@ -186,6 +212,11 @@ async function commandView(flags: Flags, root: string, cwd: string): Promise<num
   console.log(`Reviewing ${root}`);
   console.log(`\n  ${server.url}\n`);
   console.log('Served on 127.0.0.1 only. The token in the URL keeps other local users and programs out.');
+  console.log(
+    provider
+      ? `Questions are answered by ${provider.label} (from ${config.providerSource}); the step, its code and the journal are sent there.`
+      : 'Questions are saved to .review/questions/ for your coding agent to answer ("crh questions" lists them). Nothing leaves this machine.',
+  );
   console.log('Press Ctrl+C to stop.');
   if (!flags['no-open']) openBrowser(server.url);
   await new Promise<void>((resolve) => {
@@ -193,6 +224,39 @@ async function commandView(flags: Flags, root: string, cwd: string): Promise<num
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   });
+  return 0;
+}
+
+/** Load the configuration and stop on mistakes the user should fix first. */
+async function resolveConfig(flags: Flags, root: string) {
+  const config = await loadConfig(root, { ...(flags.provider ? { provider: flags.provider } : {}), ...(flags.model ? { model: flags.model } : {}) });
+  for (const p of config.problems) console.error(`crh: warning: ${p}`);
+  if (config.ignored.length) console.error(`crh: warning: ignored in .review/config.json (only your user config may set these): ${config.ignored.join(', ')}`);
+  return config;
+}
+
+async function commandConfig(flags: Flags, root: string): Promise<number> {
+  const config = await loadConfig(root, { ...(flags.provider ? { provider: flags.provider } : {}), ...(flags.model ? { model: flags.model } : {}) });
+  console.log(describeConfig(config));
+  return config.problems.length ? 1 : 0;
+}
+
+async function commandQuestions(flags: Flags, root: string): Promise<number> {
+  const open = await listOpenQuestions(root);
+  if (flags.json) {
+    console.log(JSON.stringify(open, null, 2));
+    return 0;
+  }
+  if (open.length === 0) {
+    console.log('No open questions.');
+    return 0;
+  }
+  console.log(`${open.length} open question${open.length === 1 ? '' : 's'}. Read each file and write the answer to the path next to it:\n`);
+  for (const q of open) {
+    const oneLine = q.question.replace(/\s+/g, ' ');
+    console.log(`  ${q.file}  ->  ${q.answerFile}`);
+    console.log(`      asked ${q.askedAt}: ${oneLine.length > 110 ? `${oneLine.slice(0, 107)}...` : oneLine}`);
+  }
   return 0;
 }
 
@@ -278,6 +342,10 @@ export async function run(argv: string[], cwd = process.cwd()): Promise<number> 
       return commandPrepare(flags, root, cwd);
     case 'install':
       return commandInstall(flags, root);
+    case 'questions':
+      return commandQuestions(flags, root);
+    case 'config':
+      return commandConfig(flags, root);
     case 'schema':
       return commandSchema(flags, cwd);
     case 'diff':
@@ -292,7 +360,7 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
   try {
     return await run(argv, cwd);
   } catch (err) {
-    if (err instanceof UsageError || err instanceof ChangeSetError || err instanceof GitError) {
+    if (err instanceof UsageError || err instanceof ChangeSetError || err instanceof GitError || err instanceof ProviderError) {
       console.error(`crh: ${err.message}`);
       return 2;
     }

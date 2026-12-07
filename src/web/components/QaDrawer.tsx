@@ -86,7 +86,16 @@ export function QaDrawer({ session, step, messages, onAsk, onClose }: { session:
                     {m.status === 'streaming' ? <p className="muted small">answering…</p> : <p className="muted small">answered by {m.provider}</p>}
                   </div>
                 ) : m.status === 'error' ? (
-                  <div className="notice error">{m.error ?? 'The provider failed.'}</div>
+                  <>
+                    {m.answer ? (
+                      <div className="qa-a">
+                        <Markdown text={m.answer} />
+                      </div>
+                    ) : null}
+                    <div className="notice error" data-testid="qa-error">
+                      {m.error ?? 'The provider failed.'}
+                    </div>
+                  </>
                 ) : (
                   <div className="notice info" data-testid="qa-pending">
                     <strong>Waiting for your agent.</strong> The question was saved as <code>.review/questions/{m.id}.md</code>. In your agent (Antigravity, Claude Code, …) say: <em>&quot;answer the pending review questions&quot;</em>. The answer appears here as soon as <code>.review/answers/{m.id}.md</code> is written.

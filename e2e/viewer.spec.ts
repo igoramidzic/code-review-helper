@@ -1,15 +1,17 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { createQaService } from '../src/core/qa-service';
 import type { RunningServer } from '../src/server/server';
 import { startServer } from '../src/server/server';
 
 /**
  * Smoke test: the built viewer renders the hand-written fixture, keyboard
- * navigation and skip work, progress survives a reload, and a walkthrough
- * that leaves code out shows it under "Uncovered changes".
+ * navigation and skip work, progress survives a reload, a question goes out
+ * through the file bridge and its answer comes back, and a walkthrough that
+ * leaves code out shows it under "Uncovered changes".
  * Needs `npm run build` first (it serves dist/web).
  */
 
@@ -23,7 +25,7 @@ test.beforeAll(async () => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), 'crh-e2e-')));
   cpSync(path.join(fixture, 'changes.diff'), path.join(root, 'changes.diff'));
   for (const name of ['walkthrough.json', 'journal.md']) cpSync(path.join(fixture, '.review', name), path.join(root, '.review', name));
-  server = await startServer({ root, watchIntervalMs: 200 });
+  server = await startServer({ root, watchIntervalMs: 200, qa: createQaService({ root, provider: null, pollMs: 100 }) });
 });
 
 test.afterAll(async () => {
@@ -96,6 +98,40 @@ test('walk through the fixture with the keyboard', async ({ page }) => {
   await expect(page.getByTestId('coverage-ok')).toContainText('Nothing is hidden');
 
   expect(errors).toEqual([]);
+});
+
+test('a question is saved for the agent and the answer file shows up in the drawer', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(server.url);
+  await page.getByTestId('outline-signature-check').click();
+  await expect(page.getByTestId('step-title')).toContainText('Signature verification');
+  await page.keyboard.press('?');
+  const drawer = page.getByTestId('qa-drawer');
+  await expect(drawer).toBeVisible();
+
+  await page.getByTestId('qa-input').fill('Why timingSafeEqual and not ===?');
+  await page.getByTestId('qa-copy').click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('Why timingSafeEqual and not ===?');
+  expect(copied).toContain('api/src/routes/webhooks.ts');
+  expect(copied).toContain('timingSafeEqual(');
+
+  await page.getByTestId('qa-ask').click();
+  await expect(page.getByTestId('qa-pending')).toContainText('.review/questions/q-');
+  const questions = readdirSync(path.join(root, '.review', 'questions'));
+  expect(questions).toHaveLength(1);
+  expect(readFileSync(path.join(root, '.review', 'questions', questions[0]!), 'utf8')).toContain('Why timingSafeEqual and not ===?');
+
+  // What an agent does: write the answer next to it.
+  writeFileSync(path.join(root, '.review', 'answers', questions[0]!), 'A plain `===` stops at the **first differing byte**, which leaks timing.');
+  await expect(page.getByTestId('qa-answer')).toContainText('first differing byte');
+  await expect(page.getByTestId('qa-pending')).toHaveCount(0);
+
+  // The thread is still there after a reload.
+  await page.reload();
+  await expect(page.getByTestId('step-title')).toContainText('Signature verification');
+  await page.keyboard.press('?');
+  await expect(page.getByTestId('qa-answer')).toContainText('first differing byte');
 });
 
 test('code the walkthrough leaves out is shown as uncovered', async ({ page }) => {

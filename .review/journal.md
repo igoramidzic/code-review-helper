@@ -296,3 +296,38 @@ Posting comments back to GitLab/GitHub, multi-user review, hosting, authenticati
 - Kind: shortcut
 - Detail: an automated test cannot contain a model. What is automated instead: the request file's contents, that a walkthrough copying the fixed meta validates (also after `.review/` is committed), part splitting, and install layouts. The cold-agent run has to be repeated by hand when the guidance changes; it was run with Claude only, not with Antigravity or Gemini CLI, which are not installed on this machine.
 - Files: tests/prepare.test.ts, src/core/prompt.ts
+
+## [D18] decision | 2026-12-07T16:50Z | Config: one "provider" switch plus a section per adapter; CRH_* variables override
+
+- Chosen: `{"provider": "command", "command": {"run": "claude -p"}, "anthropic": {"model": "..."}, "openai-compatible": {"baseUrl": "...", "model": "..."}}` in `~/.config/code-review-helper/config.json` (or the file named by `CRH_CONFIG`, or under `XDG_CONFIG_HOME`). `.review/config.json` is merged on top but only for an allow-list of keys (D7). `CRH_PROVIDER`, `CRH_MODEL`, `CRH_COMMAND`, `CRH_BASE_URL`, `CRH_API_KEY` override both; `--provider` and `--model` override those. `crh config` prints the result and where each choice came from.
+- Alternatives: named provider profiles; a flat list of keys.
+- Why: the brief's `--provider <name>` takes an adapter name, so profiles would add a second namespace for no stated need. Sections keep each adapter's settings together and make the repository allow-list a list of dotted paths.
+- Detail: any key named apiKey, token, secret or password in either file is ignored with a warning; keys come from the environment or from a user-level `keyCommand` (a keychain lookup) and are never written anywhere.
+- Files: src/core/config.ts, src/providers/index.ts, tests/config.test.ts
+
+## [D19] decision | 2026-12-07T16:50Z | The file bridge is handled by the Q&A service, not as a streaming adapter
+
+- Chosen: `createProvider` returns null for `file-bridge`. The Q&A service then writes `.review/questions/<id>.md` (self-contained: question, step, code excerpt, journal entries, earlier answers, where to write the answer) and watches `.review/answers/` with `fs.watch` plus a 2 s poll. Direct providers implement one method, `complete()`, that streams text.
+- Alternatives: a `complete()` for the file bridge that resolves when the answer file appears.
+- Why: answers can arrive hours later, after the viewer was restarted, and can be corrected afterwards; that is a property of a folder, not of a request. The poll is there because file events are unreliable on network drives and some Windows setups.
+- Files: src/core/qa-service.ts, src/providers/types.ts, tests/qa.test.ts
+
+## [D20] decision | 2026-12-07T16:50Z | Anthropic adapter: official SDK, streaming, adaptive thinking, server-side fallbacks on by default
+
+- Chosen: `client.beta.messages.stream` from `@anthropic-ai/sdk`, loaded with a dynamic import inside `src/providers/anthropic.ts` only. Default model `claude-opus-5-5`, `thinking: {type: "adaptive"}`, `fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta. Credentials are left to the SDK (`ANTHROPIC_API_KEY`, or an `ant auth login` profile) unless the user config has `anthropic.keyCommand`. `anthropic.thinking: "off"` and `anthropic.fallbacks: false` switch the two extras off for models that reject them.
+- Why: these are the current SDK defaults for new code. With fallbacks, a request the model declines is retried inside the same API call on the fallback model Anthropic recommends; the SDK types say the parameter is ignored on models without fallbacks, so it is safe as a default. The data still goes only to Anthropic.
+- Files: src/providers/anthropic.ts, tests/providers.test.ts
+
+## [D21] decision | 2026-12-07T16:50Z | The command adapter runs the user's command line through a shell, in the repository root
+
+- Chosen: `spawn(run, {shell: true, cwd: <repository>})`; the prompt goes to standard input, or into a temporary file (mode 0600, removed afterwards) whose path replaces `{promptFile}`.
+- Alternatives: split the command into an argument list ourselves and avoid the shell.
+- Why: users will paste what works in their terminal, with quotes and pipes; re-implementing shell splitting for cmd.exe and sh would be wrong somewhere. The command can only come from the user's own config or environment (D7), so the shell adds no exposure. Running in the repository lets agent CLIs open files for a better answer.
+- Detail: `claude -p` reading the prompt from standard input was checked on this machine, both directly and through `crh view` with `CRH_PROVIDER=command`.
+- Files: src/providers/command.ts
+
+## [K4] risk | 2026-12-07T16:50Z | The anthropic adapter has not been run against the live API
+
+- Kind: risk
+- Detail: there are no Anthropic credentials on this machine. The adapter is tested through the official SDK against a local stand-in server (request body, beta header, streaming, refusal, cut-off, bad credentials). A real call could still be rejected, for example if the account's model does not accept `thinking` or the fallback beta; both can be switched off in the config.
+- Files: src/providers/anthropic.ts, tests/providers.test.ts
