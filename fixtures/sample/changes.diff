@@ -1,0 +1,503 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 83bea0e..b101368 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -12,6 +12,8 @@ jobs:
+         ports: ["5432:5432"]
+     env:
+       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
++      # Test-only value; the real secret lives in AWS Secrets Manager.
++      WEBHOOK_SECRET: ci-test-secret
+     steps:
+       - uses: actions/checkout@v4
+       - uses: actions/setup-node@v4
+diff --git a/api/package-lock.json b/api/package-lock.json
+index 561a80b..6e1efa1 100644
+--- a/api/package-lock.json
++++ b/api/package-lock.json
+@@ -10,6 +10,7 @@
+         "pg": "^8.13.1"
+       },
+       "devDependencies": {
++        "supertest": "^7.0.0",
+         "typescript": "^5.7.2",
+         "vitest": "^2.1.8"
+       }
+@@ -19,10 +20,28 @@
+       "resolved": "https://registry.npmjs.org/express/-/express-5.1.0.tgz",
+       "integrity": "sha512-DT9ck5YIRU+8GYzzU5kT3eHGA5iL+1Zd0EutOmTE9Dtk+Tvuzd23VBU+ec7HPNSTxXYO55gPV/hq4pSBJDjFpA=="
+     },
++    "node_modules/formidable": {
++      "version": "3.5.2",
++      "resolved": "https://registry.npmjs.org/formidable/-/formidable-3.5.2.tgz",
++      "integrity": "sha512-Jqc1btCy3QJODHvnzVBUwbpLzSKqHsJ0rOK7vkTJVvCfBnJbvStxDPrQJiATF7iHcFo3pnVC6vEmVJzGmbwMzg==",
++      "dev": true
++    },
+     "node_modules/pg": {
+       "version": "8.13.1",
+       "resolved": "https://registry.npmjs.org/pg/-/pg-8.13.1.tgz",
+       "integrity": "sha512-OUir1A0rPNZlX//c7ksiu7crsGZTKSOXJPgtNiHGIlC9H0lO+NC6ZDYksSgBYY/thSWhnSRBv8w1lieNNGATNQ=="
++    },
++    "node_modules/superagent": {
++      "version": "9.0.2",
++      "resolved": "https://registry.npmjs.org/superagent/-/superagent-9.0.2.tgz",
++      "integrity": "sha512-xuW7dzkUpcJq7QnhOsnNUgtYp3xRwpt2F7abdRYIpCsAt0hhUqia0EdxyXZQQpNmGtsCzYHryaKSV3q3GJnq7w==",
++      "dev": true
++    },
++    "node_modules/supertest": {
++      "version": "7.0.0",
++      "resolved": "https://registry.npmjs.org/supertest/-/supertest-7.0.0.tgz",
++      "integrity": "sha512-qlsr7fIC0lSddmA3tzojvzubYxvlGtzumcdHgPwbFWMISQwL22MhM2Y3LNt+6w9Yyx7559VW5ab70dgphm8qQA==",
++      "dev": true
+     }
+   }
+ }
+diff --git a/api/package.json b/api/package.json
+index 3cc3177..1284a4b 100644
+--- a/api/package.json
++++ b/api/package.json
+@@ -10,6 +10,7 @@
+     "pg": "^8.13.1"
+   },
+   "devDependencies": {
++    "supertest": "^7.0.0",
+     "typescript": "^5.7.2",
+     "vitest": "^2.1.8"
+   }
+diff --git a/api/src/app.ts b/api/src/app.ts
+index 17ad5ab..e987b95 100644
+--- a/api/src/app.ts
++++ b/api/src/app.ts
+@@ -1,14 +1,17 @@
+ import express from 'express';
+-import { legacyStatusRouter } from './routes/legacy-status';
+ import { shipmentsRouter } from './routes/shipments';
++import { webhooksRouter } from './routes/webhooks';
+ 
+ export function createApp() {
+   const app = express();
+ 
++  // Webhooks must be mounted before express.json(): signature checks need the
++  // exact bytes the carrier sent, and the JSON parser would consume them.
++  app.use('/webhooks', webhooksRouter);
++
+   app.use(express.json({ limit: '100kb' }));
+ 
+   app.use('/shipments', shipmentsRouter);
+-  app.use('/legacy/status', legacyStatusRouter);
+ 
+   app.get('/healthz', (_req, res) => {
+     res.json({ ok: true });
+diff --git a/api/src/config.ts b/api/src/config.ts
+index 23b9412..d8387f1 100644
+--- a/api/src/config.ts
++++ b/api/src/config.ts
+@@ -7,5 +7,8 @@ function required(name: string): string {
+ export const config = {
+   port: Number(process.env.PORT ?? 8080),
+   databaseUrl: required('DATABASE_URL'),
+-  carrierApiBase: process.env.CARRIER_API_BASE ?? 'https://api.carrier.example',
++  // Shared secret each carrier signs its webhook bodies with.
++  webhookSecret: required('WEBHOOK_SECRET'),
++  // Reject webhook deliveries whose timestamp is older than this.
++  webhookToleranceSeconds: Number(process.env.WEBHOOK_TOLERANCE_SECONDS ?? 300),
+ };
+diff --git a/api/src/utils/format.ts b/api/src/lib/format.ts
+similarity index 100%
+rename from api/src/utils/format.ts
+rename to api/src/lib/format.ts
+diff --git a/api/src/routes/legacy-status.ts b/api/src/routes/legacy-status.ts
+deleted file mode 100644
+index c27e5ed..0000000
+--- a/api/src/routes/legacy-status.ts
++++ /dev/null
+@@ -1,24 +0,0 @@
+-import { Router } from 'express';
+-import { config } from '../config';
+-import { query } from '../db';
+-
+-export const legacyStatusRouter = Router();
+-
+-// Polls the carrier for one shipment and stores the answer.
+-// Called by a cron job every five minutes for every open shipment.
+-legacyStatusRouter.post('/refresh/:id', async (req, res) => {
+-  const [shipment] = await query<{ tracking_number: string }>(
+-    'SELECT tracking_number FROM shipments WHERE id = $1',
+-    [req.params.id],
+-  );
+-  if (!shipment) {
+-    res.status(404).end();
+-    return;
+-  }
+-
+-  const response = await fetch(`${config.carrierApiBase}/track/${shipment.tracking_number}`);
+-  const body = (await response.json()) as { status: string };
+-
+-  await query('UPDATE shipments SET status = $1 WHERE id = $2', [body.status, req.params.id]);
+-  res.json({ status: body.status });
+-});
+diff --git a/api/src/routes/shipments.ts b/api/src/routes/shipments.ts
+index 123117c..8427740 100644
+--- a/api/src/routes/shipments.ts
++++ b/api/src/routes/shipments.ts
+@@ -1,12 +1,13 @@
+ import { Router } from 'express';
+ import { query } from '../db';
+-import { formatEta } from '../utils/format';
++import { formatEta } from '../lib/format';
+ 
+ interface ShipmentRow {
+   id: string;
+   tracking_number: string;
+   carrier: string;
+   status: string;
++  status_updated_at: Date | null;
+   eta: Date | null;
+ }
+ 
+@@ -19,13 +20,22 @@ shipmentsRouter.get('/', async (req, res) => {
+     return;
+   }
+ 
++  // "since" lets the web client poll cheaply: only rows whose status changed
++  // after the given instant are returned.
++  const since = req.query.since ? new Date(String(req.query.since)) : null;
++  if (since && Number.isNaN(since.getTime())) {
++    res.status(400).json({ error: 'since must be an ISO 8601 timestamp' });
++    return;
++  }
++
+   const rows = await query<ShipmentRow>(
+-    `SELECT id, tracking_number, carrier, status, eta
++    `SELECT id, tracking_number, carrier, status, status_updated_at, eta
+        FROM shipments
+       WHERE customer_id = $1
++        AND ($2::timestamptz IS NULL OR status_updated_at > $2)
+       ORDER BY created_at DESC
+       LIMIT 100`,
+-    [customerId],
++    [customerId, since],
+   );
+ 
+   res.json(
+@@ -34,6 +44,7 @@ shipmentsRouter.get('/', async (req, res) => {
+       trackingNumber: row.tracking_number,
+       carrier: row.carrier,
+       status: row.status,
++      statusUpdatedAt: row.status_updated_at?.toISOString() ?? null,
+       eta: formatEta(row.eta),
+     })),
+   );
+diff --git a/api/src/routes/webhooks.ts b/api/src/routes/webhooks.ts
+new file mode 100644
+index 0000000..59930c1
+--- /dev/null
++++ b/api/src/routes/webhooks.ts
+@@ -0,0 +1,74 @@
++import { createHmac, timingSafeEqual } from 'node:crypto';
++import express, { Router } from 'express';
++import { config } from '../config';
++import { pool } from '../db';
++
++interface CarrierEvent {
++  id: string;
++  trackingNumber: string;
++  status: 'in_transit' | 'out_for_delivery' | 'delivered' | 'exception';
++  occurredAt: string;
++}
++
++export const webhooksRouter = Router();
++
++/**
++ * Carriers sign "<timestamp>.<raw body>" with HMAC-SHA256 and send
++ * "t=<timestamp>,v1=<hex digest>" in the X-Carrier-Signature header.
++ */
++export function verifySignature(rawBody: Buffer, header: string | undefined, now = Date.now()): boolean {
++  if (!header) return false;
++  const parts = Object.fromEntries(header.split(',').map((p) => p.split('=') as [string, string]));
++  const timestamp = Number(parts.t);
++  if (!Number.isFinite(timestamp) || !parts.v1) return false;
++
++  const ageSeconds = Math.abs(now / 1000 - timestamp);
++  if (ageSeconds > config.webhookToleranceSeconds) return false;
++
++  const expected = createHmac('sha256', config.webhookSecret).update(`${timestamp}.`).update(rawBody).digest();
++  const given = Buffer.from(parts.v1, 'hex');
++  return given.length === expected.length && timingSafeEqual(given, expected);
++}
++
++webhooksRouter.post('/:carrier', express.raw({ type: 'application/json', limit: '100kb' }), async (req, res) => {
++  const rawBody = req.body as Buffer;
++  if (!verifySignature(rawBody, req.header('x-carrier-signature'))) {
++    res.status(401).json({ error: 'invalid signature' });
++    return;
++  }
++
++  const event = JSON.parse(rawBody.toString('utf8')) as CarrierEvent;
++  const carrier = req.params.carrier;
++
++  const client = await pool.connect();
++  try {
++    await client.query('BEGIN');
++
++    // The unique index on (carrier, event_id) makes redelivery a no-op.
++    const inserted = await client.query(
++      `INSERT INTO shipment_events (carrier, event_id, tracking_number, status, occurred_at)
++       VALUES ($1, $2, $3, $4, $5)
++       ON CONFLICT (carrier, event_id) DO NOTHING`,
++      [carrier, event.id, event.trackingNumber, event.status, event.occurredAt],
++    );
++
++    if (inserted.rowCount === 1) {
++      // Only move the status forward: carriers do not guarantee delivery order.
++      await client.query(
++        `UPDATE shipments
++            SET status = $1, status_updated_at = $2
++          WHERE carrier = $3 AND tracking_number = $4
++            AND (status_updated_at IS NULL OR status_updated_at < $2)`,
++        [event.status, event.occurredAt, carrier, event.trackingNumber],
++      );
++    }
++
++    await client.query('COMMIT');
++    res.status(inserted.rowCount === 1 ? 201 : 200).json({ duplicate: inserted.rowCount === 0 });
++  } catch (err) {
++    await client.query('ROLLBACK');
++    throw err;
++  } finally {
++    client.release();
++  }
++});
+diff --git a/api/test/webhooks.test.ts b/api/test/webhooks.test.ts
+new file mode 100644
+index 0000000..fe25724
+--- /dev/null
++++ b/api/test/webhooks.test.ts
+@@ -0,0 +1,38 @@
++import { createHmac } from 'node:crypto';
++import { describe, expect, it } from 'vitest';
++import { verifySignature } from '../src/routes/webhooks';
++
++const SECRET = process.env.WEBHOOK_SECRET!;
++
++function sign(body: string, timestamp: number, secret = SECRET): string {
++  const digest = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
++  return `t=${timestamp},v1=${digest}`;
++}
++
++describe('verifySignature', () => {
++  const body = JSON.stringify({ id: 'evt_1', trackingNumber: 'ZX123', status: 'delivered', occurredAt: '2026-11-02T10:00:00Z' });
++  const now = Date.parse('2026-11-02T10:00:30Z');
++  const timestamp = Math.floor(now / 1000) - 30;
++
++  it('accepts a correctly signed body', () => {
++    expect(verifySignature(Buffer.from(body), sign(body, timestamp), now)).toBe(true);
++  });
++
++  it('rejects a body signed with another secret', () => {
++    expect(verifySignature(Buffer.from(body), sign(body, timestamp, 'wrong'), now)).toBe(false);
++  });
++
++  it('rejects a body that was modified after signing', () => {
++    expect(verifySignature(Buffer.from(body.replace('delivered', 'exception')), sign(body, timestamp), now)).toBe(false);
++  });
++
++  it('rejects a delivery older than the tolerance window', () => {
++    const old = timestamp - 3600;
++    expect(verifySignature(Buffer.from(body), sign(body, old), now)).toBe(false);
++  });
++
++  it('rejects a missing or malformed header', () => {
++    expect(verifySignature(Buffer.from(body), undefined, now)).toBe(false);
++    expect(verifySignature(Buffer.from(body), 'v1=abc', now)).toBe(false);
++  });
++});
+diff --git a/db/migrations/002_shipment_events.sql b/db/migrations/002_shipment_events.sql
+new file mode 100644
+index 0000000..04352e3
+--- /dev/null
++++ b/db/migrations/002_shipment_events.sql
+@@ -0,0 +1,20 @@
++-- One row per webhook delivery we accepted. The unique constraint is what
++-- makes webhook handling idempotent: carriers retry on any non-2xx answer.
++CREATE TABLE shipment_events (
++    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++    carrier         text NOT NULL,
++    event_id        text NOT NULL,
++    tracking_number text NOT NULL,
++    status          text NOT NULL,
++    occurred_at     timestamptz NOT NULL,
++    received_at     timestamptz NOT NULL DEFAULT now(),
++    CONSTRAINT shipment_events_carrier_event_key UNIQUE (carrier, event_id)
++);
++
++CREATE INDEX shipment_events_tracking_idx ON shipment_events (carrier, tracking_number, occurred_at DESC);
++
++ALTER TABLE shipments ADD COLUMN status_updated_at timestamptz;
++
++-- Supports the "since" filter of GET /shipments. CONCURRENTLY avoids taking a
++-- write lock on shipments, but cannot run inside a transaction block.
++CREATE INDEX CONCURRENTLY shipments_status_updated_idx ON shipments (customer_id, status_updated_at);
+diff --git a/docs/webhook-flow.png b/docs/webhook-flow.png
+new file mode 100644
+index 0000000..8964a4b
+Binary files /dev/null and b/docs/webhook-flow.png differ
+diff --git a/infra/main.tf b/infra/main.tf
+index 032d9b8..50f16d4 100644
+--- a/infra/main.tf
++++ b/infra/main.tf
+@@ -23,10 +23,10 @@ resource "aws_ecs_task_definition" "api" {
+       portMappings = [{ containerPort = 8080 }]
+       environment = [
+         { name = "PORT", value = "8080" },
+-        { name = "CARRIER_API_BASE", value = var.carrier_api_base },
+       ]
+       secrets = [
+         { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn },
++        { name = "WEBHOOK_SECRET", valueFrom = aws_secretsmanager_secret.webhook_secret.arn },
+       ]
+     }
+   ])
+@@ -36,6 +36,10 @@ resource "aws_secretsmanager_secret" "database_url" {
+   name = "parcel/database-url"
+ }
+ 
++resource "aws_secretsmanager_secret" "webhook_secret" {
++  name = "parcel/webhook-secret"
++}
++
+ resource "aws_iam_role" "task_execution" {
+   name               = "parcel-api-task-execution"
+   assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+@@ -54,7 +58,10 @@ data "aws_iam_policy_document" "ecs_assume" {
+ data "aws_iam_policy_document" "read_secrets" {
+   statement {
+     actions   = ["secretsmanager:GetSecretValue"]
+-    resources = [aws_secretsmanager_secret.database_url.arn]
++    resources = [
++      aws_secretsmanager_secret.database_url.arn,
++      aws_secretsmanager_secret.webhook_secret.arn,
++    ]
+   }
+ }
+ 
+diff --git a/web/src/ShipmentList.tsx b/web/src/ShipmentList.tsx
+index 84ac006..319bc90 100644
+--- a/web/src/ShipmentList.tsx
++++ b/web/src/ShipmentList.tsx
+@@ -1,15 +1,15 @@
+-import { useEffect, useState } from 'react';
+-import { fetchShipments, type Shipment } from './api';
++import { useShipments } from './useShipments';
+ 
+-export function ShipmentList({ customerId }: { customerId: string }) {
+-  const [shipments, setShipments] = useState<Shipment[]>([]);
+-  const [error, setError] = useState<string | null>(null);
++const STATUS_LABELS: Record<string, string> = {
++  created: 'Label created',
++  in_transit: 'In transit',
++  out_for_delivery: 'Out for delivery',
++  delivered: 'Delivered',
++  exception: 'Problem with delivery',
++};
+ 
+-  useEffect(() => {
+-    fetchShipments(customerId)
+-      .then(setShipments)
+-      .catch((err: Error) => setError(err.message));
+-  }, [customerId]);
++export function ShipmentList({ customerId }: { customerId: string }) {
++  const { shipments, error } = useShipments(customerId);
+ 
+   if (error) return <p role="alert">{error}</p>;
+ 
+@@ -28,7 +28,9 @@ export function ShipmentList({ customerId }: { customerId: string }) {
+           <tr key={s.id}>
+             <td>{s.trackingNumber}</td>
+             <td>{s.carrier}</td>
+-            <td>{s.status}</td>
++            <td>
++              <span className={`status status-${s.status}`}>{STATUS_LABELS[s.status] ?? s.status}</span>
++            </td>
+             <td>{s.eta ?? 'unknown'}</td>
+           </tr>
+         ))}
+diff --git a/web/src/api.ts b/web/src/api.ts
+index 038340d..ce9a56c 100644
+--- a/web/src/api.ts
++++ b/web/src/api.ts
+@@ -3,11 +3,14 @@ export interface Shipment {
+   trackingNumber: string;
+   carrier: string;
+   status: string;
++  statusUpdatedAt: string | null;
+   eta: string | null;
+ }
+ 
+-export async function fetchShipments(customerId: string): Promise<Shipment[]> {
+-  const response = await fetch(`/api/shipments?customerId=${encodeURIComponent(customerId)}`);
++export async function fetchShipments(customerId: string, options: { since?: string; signal?: AbortSignal } = {}): Promise<Shipment[]> {
++  const params = new URLSearchParams({ customerId });
++  if (options.since) params.set('since', options.since);
++  const response = await fetch(`/api/shipments?${params}`, { signal: options.signal });
+   if (!response.ok) throw new Error(`Failed to load shipments (${response.status})`);
+   return (await response.json()) as Shipment[];
+ }
+diff --git a/web/src/useShipments.ts b/web/src/useShipments.ts
+new file mode 100644
+index 0000000..7d2bfde
+--- /dev/null
++++ b/web/src/useShipments.ts
+@@ -0,0 +1,52 @@
++import { useEffect, useRef, useState } from 'react';
++import { fetchShipments, type Shipment } from './api';
++
++const POLL_INTERVAL_MS = 15_000;
++
++/**
++ * Loads a customer's shipments once, then polls for status changes.
++ * Only rows that changed since the last poll are fetched and merged in.
++ */
++export function useShipments(customerId: string) {
++  const [shipments, setShipments] = useState<Shipment[]>([]);
++  const [error, setError] = useState<string | null>(null);
++  const lastSeen = useRef<string | null>(null);
++
++  useEffect(() => {
++    const controller = new AbortController();
++    lastSeen.current = null;
++    setShipments([]);
++
++    async function load() {
++      try {
++        const since = lastSeen.current ?? undefined;
++        const rows = await fetchShipments(customerId, { since, signal: controller.signal });
++        setError(null);
++        setShipments((current) => (since ? merge(current, rows) : rows));
++        for (const row of rows) {
++          if (row.statusUpdatedAt && (!lastSeen.current || row.statusUpdatedAt > lastSeen.current)) {
++            lastSeen.current = row.statusUpdatedAt;
++          }
++        }
++      } catch (err) {
++        if (controller.signal.aborted) return;
++        setError((err as Error).message);
++      }
++    }
++
++    void load();
++    const timer = setInterval(load, POLL_INTERVAL_MS);
++
++    return () => {
++      controller.abort();
++      clearInterval(timer);
++    };
++  }, [customerId]);
++
++  return { shipments, error };
++}
++
++function merge(current: Shipment[], changed: Shipment[]): Shipment[] {
++  const byId = new Map(changed.map((s) => [s.id, s]));
++  return current.map((s) => byId.get(s.id) ?? s);
++}

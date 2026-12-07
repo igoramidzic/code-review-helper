@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "schemaVersion": "1.0",
+    "title": "Carrier delivery-status webhooks",
+    "base": { "ref": "main", "sha": "unknown" },
+    "head": { "ref": "feature/delivery-webhooks", "sha": "patch-932236c9e1ea" },
+    "source": { "mode": "patch", "patchFile": "changes.diff" },
+    "generator": "hand-written fixture",
+    "createdAt": "2026-11-02T11:00:00Z",
+    "request": {
+      "summary": "NorthPost is turning off the tracking API this service polls. Shipment status must come from the carrier's signed webhooks instead, and the customer shipments page must keep showing the current status.",
+      "evolution": [
+        { "when": "2026-11-02T09:20Z", "change": "Handling must be idempotent and tolerate out-of-order deliveries.", "trigger": "The carrier's guarantees: at-least-once, retried for 24 hours, unordered.", "journalRef": "C1" },
+        { "when": "2026-11-02T09:48Z", "change": "No websockets: the page polls an existing endpoint.", "trigger": "User: \"no new infrastructure, polling from the page is fine\".", "journalRef": "C2" }
+      ]
+    }
+  },
+  "overview": {
+    "story": "Shipment status used to be pulled: a cron job hit a route that asked the carrier for one shipment at a time. This change makes it pushed. A new `/webhooks/:carrier` endpoint verifies the carrier's signature, records each event exactly once, and moves the shipment's status forward. The customer page now polls a cheap `since` filter so it shows changes within 15 seconds. The old polling route and its configuration are deleted.",
+    "readingOrder": "Start where a carrier's request enters the system (the webhook handler), then the two things it depends on to be safe (signature check, events table). After that comes the read path the customer sees (API filter, React hook, list), then the removal of the old mechanism, and last the deployment wiring and tests."
+  },
+  "steps": [
+    {
+      "id": "webhook-handler",
+      "title": "The webhook endpoint: verify, record once, move status forward",
+      "chapter": "Receiving webhooks",
+      "anchors": [{ "file": "api/src/routes/webhooks.ts", "startLine": 34, "endLine": 74, "side": "new" }],
+      "why": "The carrier delivers each status event at least once and in no guaranteed order, so the handler has to be idempotent and must never let an older event overwrite a newer status.",
+      "how": "The route reads the body as raw bytes and rejects the request with 401 unless the signature verifies (next step). It then opens a transaction. The `INSERT ... ON CONFLICT DO NOTHING` relies on the unique constraint on `(carrier, event_id)`: a redelivered event inserts zero rows. Only when a row was inserted does it update the shipment, and the `status_updated_at < $2` condition makes that update forward-only. A first delivery answers 201, a duplicate 200; both are 2xx, so the carrier stops retrying.",
+      "journalRefs": ["C1", "D2"],
+      "contextNotes": [
+        { "topic": "express.raw()", "note": "Express body parsers are per-route middleware. `express.raw({ type: 'application/json' })` leaves `req.body` as a `Buffer` instead of a parsed object, but only for requests with that content type; for any other type `req.body` is not a Buffer." },
+        { "topic": "pool.connect() vs pool.query()", "note": "A transaction must run on one connection. `pool.query()` may use a different connection per call, so the code checks out a client and must `release()` it in `finally`, or the pool leaks connections." },
+        { "topic": "Express 5 async errors", "note": "In Express 5 a rejected promise from an async handler is passed to the error middleware automatically, so the `throw err` after ROLLBACK becomes a 500 response. In Express 4 it would have been an unhandled rejection." }
+      ],
+      "reviewFocus": [
+        "`JSON.parse` on the body is unguarded and the parsed event is not validated: a signed but malformed payload becomes a 500, which the carrier will retry for 24 hours.",
+        "If the content type is not `application/json`, `req.body` is not a Buffer and `verifySignature` receives the wrong type. Check what happens then.",
+        "The UPDATE matches on `carrier` and `tracking_number`; nothing checks that a shipment was actually found."
+      ],
+      "provenance": "journal"
+    },
+    {
+      "id": "signature-check",
+      "title": "Signature verification over the raw body",
+      "chapter": "Receiving webhooks",
+      "anchors": [{ "file": "api/src/routes/webhooks.ts", "startLine": 1, "endLine": 33, "side": "new" }],
+      "why": "Anyone who can reach the endpoint could otherwise mark shipments as delivered. The carrier signs `\"<timestamp>.<body>\"` with a shared secret; verifying over the exact bytes received is the only form that matches reliably.",
+      "how": "The header `t=<timestamp>,v1=<hex>` is split into its parts. Deliveries whose timestamp is more than `webhookToleranceSeconds` away from now are rejected, which limits replaying a captured request. The HMAC is recomputed over the timestamp, a dot and the raw body, and compared with `timingSafeEqual`.",
+      "journalRefs": ["D1", "X1"],
+      "contextNotes": [
+        { "topic": "timingSafeEqual", "note": "It compares two buffers in constant time so an attacker cannot learn the digest byte by byte from response timing. It throws if the lengths differ, hence the explicit length check before it." },
+        { "topic": "Buffer.from(hex, 'hex')", "note": "Invalid hex does not throw: decoding stops at the first invalid character and returns a shorter buffer. Here that simply fails the length check." }
+      ],
+      "reviewFocus": [
+        "`p.split('=')` splits on every `=`; fine for hex digests, but confirm the carrier's header never contains other `=` characters.",
+        "`Math.abs` accepts timestamps up to five minutes in the future as well as in the past. Intended?",
+        "One secret is used for every `:carrier` (journal K3)."
+      ],
+      "provenance": "journal"
+    },
+    {
+      "id": "mount-order",
+      "title": "Mount the webhook router before the JSON body parser",
+      "chapter": "Receiving webhooks",
+      "anchors": [{ "file": "api/src/app.ts", "startLine": 3, "endLine": 11, "side": "new" }],
+      "why": "The signature check needs the bytes exactly as sent. The global `express.json()` would read and parse the body before the webhook route could see it.",
+      "how": "Express runs middleware in registration order. Registering `/webhooks` first means those requests reach the router's own `express.raw()` parser and never pass through `express.json()`.",
+      "journalRefs": ["D1", "X1"],
+      "contextNotes": [
+        { "topic": "Middleware order in Express", "note": "`app.use()` calls form a single ordered chain. A request body is a stream that can be consumed once; whichever body parser runs first wins." }
+      ],
+      "reviewFocus": ["Anything added above this line later (logging, auth) will also run for webhooks. The comment is the only guard against reordering."],
+      "provenance": "journal"
+    },
+    {
+      "id": "events-table",
+      "title": "shipment_events: the table that makes redelivery harmless",
+      "chapter": "Receiving webhooks",
+      "anchors": [{ "file": "db/migrations/002_shipment_events.sql", "startLine": 1, "endLine": 14, "side": "new" }],
+      "why": "Idempotency is enforced by the database rather than by a cache, so it holds across restarts and across several API tasks, and the table doubles as an audit trail.",
+      "how": "Each accepted delivery is one row. `UNIQUE (carrier, event_id)` is what the handler's `ON CONFLICT` clause targets. The second index serves lookups of one parcel's history, newest first.",
+      "journalRefs": ["D2"],
+      "contextNotes": [
+        { "topic": "GENERATED ALWAYS AS IDENTITY", "note": "The SQL-standard replacement for `serial`: Postgres assigns the id and rejects inserts that try to set it." },
+        { "topic": "ON CONFLICT needs a matching unique index", "note": "`ON CONFLICT (carrier, event_id)` only works because a unique constraint exists on exactly those columns; without it the INSERT fails with an error rather than silently inserting duplicates." }
+      ],
+      "reviewFocus": ["The table grows without bound; no retention is defined.", "`status` is free text here while the TypeScript type lists four values."],
+      "provenance": "journal"
+    },
+    {
+      "id": "webhook-config",
+      "title": "Configuration: the signing secret replaces the carrier API URL",
+      "chapter": "Receiving webhooks",
+      "anchors": [{ "file": "api/src/config.ts", "startLine": 10, "endLine": 13, "side": "new" }],
+      "why": "The service needs the shared secret to verify signatures and no longer calls the carrier, so `carrierApiBase` goes away.",
+      "how": "`required()` throws at import time when `WEBHOOK_SECRET` is missing, so a misconfigured task fails at startup instead of rejecting every webhook at runtime. The tolerance is optional and defaults to 300 seconds.",
+      "journalRefs": ["D1", "D4"],
+      "contextNotes": [],
+      "reviewFocus": ["Every environment (local, CI, staging, production) now needs `WEBHOOK_SECRET` or the API will not start."],
+      "provenance": "journal"
+    },
+    {
+      "id": "since-filter",
+      "title": "GET /shipments learns a \"since\" filter",
+      "chapter": "Keeping the customer page current",
+      "anchors": [
+        { "file": "api/src/routes/shipments.ts", "startLine": 10, "endLine": 10, "side": "new" },
+        { "file": "api/src/routes/shipments.ts", "startLine": 23, "endLine": 38, "side": "new" },
+        { "file": "api/src/routes/shipments.ts", "startLine": 47, "endLine": 47, "side": "new" },
+        { "file": "db/migrations/002_shipment_events.sql", "startLine": 15, "endLine": 20, "side": "new" }
+      ],
+      "why": "The page polls instead of using a websocket (the user ruled out new infrastructure). Returning only rows that changed since the last poll keeps each poll cheap: the usual answer is an empty array.",
+      "how": "`since` is parsed as a date and rejected with 400 if invalid. The query passes it as `$2`; `$2::timestamptz IS NULL OR status_updated_at > $2` makes the filter a no-op when it is absent. The migration adds the `status_updated_at` column the webhook handler writes, and an index on `(customer_id, status_updated_at)` for this filter.",
+      "journalRefs": ["C2", "D3", "K2"],
+      "contextNotes": [
+        { "topic": "The $2::timestamptz cast", "note": "Postgres cannot infer the type of a parameter that is only compared with NULL, so the explicit cast is needed for `$2 IS NULL` to be accepted." },
+        { "topic": "CREATE INDEX CONCURRENTLY", "note": "Builds the index without blocking writes to the table, but Postgres refuses to run it inside a transaction block, and a failed build leaves an INVALID index behind that has to be dropped by hand." }
+      ],
+      "reviewFocus": [
+        "Journal K2: if the migration runner wraps each file in a transaction, this migration fails on its last statement. Check how migrations are run.",
+        "Rows whose `status_updated_at` is NULL (every shipment that has not received a webhook yet) never match `> $2`. That is fine for polling, but confirm it.",
+        "The `LIMIT 100` now also applies to the delta."
+      ],
+      "provenance": "journal"
+    },
+    {
+      "id": "polling-hook",
+      "title": "useShipments: load once, then poll for changes",
+      "chapter": "Keeping the customer page current",
+      "anchors": [
+        { "file": "web/src/useShipments.ts", "startLine": 1, "endLine": 52, "side": "new" },
+        { "file": "web/src/api.ts", "startLine": 6, "endLine": 13, "side": "new" }
+      ],
+      "why": "The list has to reflect webhook-driven status changes without a page reload and without a push channel.",
+      "how": "The effect runs when `customerId` changes. It loads the full list, then every 15 seconds asks only for rows changed after `lastSeen` and merges them in by id. `lastSeen` is a ref, not state, because changing it must not re-render or restart the effect. The cleanup function aborts any request in flight and stops the timer. `fetchShipments` gained the `since` and `signal` options this needs.",
+      "journalRefs": ["D3"],
+      "contextNotes": [
+        { "topic": "useEffect cleanup", "note": "The function an effect returns runs before the effect runs again (here: when `customerId` changes) and when the component unmounts. Without it, the old interval would keep polling for the previous customer." },
+        { "topic": "AbortController with fetch", "note": "Passing `signal` lets the cleanup cancel a request in flight. The rejected fetch lands in the `catch`, which is why it checks `controller.signal.aborted` and stays silent in that case." },
+        { "topic": "useRef vs useState", "note": "A ref is a mutable box that survives re-renders and does not trigger them. Reading `lastSeen.current` inside the interval always sees the latest value, which a state variable captured by the closure would not." },
+        { "topic": "React StrictMode in development", "note": "StrictMode mounts, unmounts and remounts every component once in development, so this effect runs twice there. The cleanup makes that harmless." }
+      ],
+      "reviewFocus": [
+        "`merge` only replaces rows that are already in the list: a shipment created after the page loaded never appears until reload.",
+        "`lastSeen` is compared as ISO strings. That is correct only while every timestamp has the same format and time zone (the API uses `toISOString()`, so it is, today).",
+        "Polling continues while the tab is in the background."
+      ],
+      "provenance": "journal"
+    },
+    {
+      "id": "status-badge",
+      "title": "ShipmentList uses the hook and shows readable status labels",
+      "chapter": "Keeping the customer page current",
+      "anchors": [
+        { "file": "web/src/ShipmentList.tsx", "startLine": 1, "endLine": 12, "side": "new" },
+        { "file": "web/src/ShipmentList.tsx", "startLine": 31, "endLine": 33, "side": "new" }
+      ],
+      "why": "The component's own fetch-once effect is replaced by the polling hook. The raw status codes (`out_for_delivery`) are presumably not meant to be shown to customers, hence the label map.",
+      "how": "State and effect move into `useShipments`; the component only renders. Unknown statuses fall back to the raw value, so a new carrier status still shows something.",
+      "journalRefs": [],
+      "contextNotes": [],
+      "reviewFocus": ["The `status-<code>` class names have no styles in this change.", "The labels are hard-coded English."],
+      "provenance": "inferred"
+    },
+    {
+      "id": "remove-polling",
+      "title": "Delete the polling route and its wiring",
+      "chapter": "Removing the old mechanism",
+      "anchors": [
+        { "file": "api/src/routes/legacy-status.ts", "startLine": 1, "endLine": 24, "side": "old" },
+        { "file": "api/src/app.ts", "startLine": 2, "endLine": 2, "side": "old" },
+        { "file": "api/src/app.ts", "startLine": 11, "endLine": 11, "side": "old" },
+        { "file": "infra/main.tf", "startLine": 26, "endLine": 26, "side": "old" }
+      ],
+      "why": "The carrier endpoint this route calls disappears on 15 January, and keeping a second writer of `shipments.status` would defeat the forward-only rule in the webhook handler.",
+      "how": "The route file, its import and mount in `app.ts`, and the `CARRIER_API_BASE` environment entry of the ECS task are removed. (`carrierApiBase` in `config.ts` was removed in the configuration step.)",
+      "journalRefs": ["D4", "K4"],
+      "contextNotes": [],
+      "reviewFocus": [
+        "Journal K4: the cron job that calls `/legacy/status/refresh/:id` lives in another repository and must be removed there.",
+        "`infra/main.tf` still referenced `var.carrier_api_base`; this diff does not touch a variables file. Check for a now-unused variable.",
+        "Between deploying this and the carrier enabling webhooks, nothing updates statuses."
+      ],
+      "provenance": "journal"
+    },
+    {
+      "id": "infra-secret",
+      "title": "Terraform: create the webhook secret and let the task read it",
+      "chapter": "Deploying and testing",
+      "anchors": [
+        { "file": "infra/main.tf", "startLine": 29, "endLine": 29, "side": "new" },
+        { "file": "infra/main.tf", "startLine": 39, "endLine": 42, "side": "new" },
+        { "file": "infra/main.tf", "startLine": 61, "endLine": 64, "side": "new" }
+      ],
+      "why": "`WEBHOOK_SECRET` is now required at startup, so the running task needs it, and it should not be a plain environment value.",
+      "how": "A Secrets Manager secret is declared. The container's `secrets` block (not `environment`) injects its value as an env var when the task starts. The execution role's policy gains the new ARN so ECS is allowed to fetch it.",
+      "journalRefs": [],
+      "contextNotes": [
+        { "topic": "ECS `secrets` vs `environment`", "note": "Entries under `secrets` are fetched from Secrets Manager by the ECS agent at task start, using the task *execution* role. Values under `environment` are stored in plain text in the task definition." },
+        { "topic": "aws_secretsmanager_secret holds no value", "note": "This resource creates only the container for a secret. The value is a separate `aws_secretsmanager_secret_version` (or is set by hand). With no value, the task fails to start." }
+      ],
+      "reviewFocus": [
+        "Nothing here sets the secret's value. Who puts it there, and before the deploy?",
+        "A secret is read once at task start; rotating it needs a redeploy."
+      ],
+      "provenance": "inferred"
+    },
+    {
+      "id": "tests",
+      "title": "Tests cover the signature check only",
+      "chapter": "Deploying and testing",
+      "anchors": [
+        { "file": "api/test/webhooks.test.ts", "startLine": 1, "endLine": 38, "side": "new" },
+        { "file": ".github/workflows/ci.yml", "startLine": 15, "endLine": 16, "side": "new" }
+      ],
+      "why": "The signature check is the security boundary and is pure, so it was tested first. CI needs a `WEBHOOK_SECRET` because `config.ts` now throws without one.",
+      "how": "The tests build a correctly signed body with the same HMAC recipe and pass a fixed `now`, then check a wrong secret, a tampered body, a stale timestamp and a malformed header.",
+      "journalRefs": ["K1"],
+      "contextNotes": [],
+      "reviewFocus": [
+        "Journal K1: the handler (transaction, duplicate delivery, out-of-order events) has no test. `supertest` was added to package.json for one but is unused.",
+        "The test reads `process.env.WEBHOOK_SECRET!`, so it only passes where that variable is set."
+      ],
+      "provenance": "journal"
+    }
+  ],
+  "mechanical": [
+    { "file": "api/package-lock.json", "reason": "Lockfile entries for the new dev dependency supertest." },
+    { "file": "api/package.json", "reason": "Adds the dev dependency supertest (discussed in the tests step)." },
+    { "file": "api/src/lib/format.ts", "reason": "Pure rename from api/src/utils/format.ts, content unchanged." },
+    { "file": "api/src/routes/shipments.ts", "reason": "Import path follows the format.ts rename.", "ranges": [{ "startLine": 3, "endLine": 3, "side": "new" }] },
+    { "file": "docs/webhook-flow.png", "reason": "New binary image (diagram); nothing to read in a diff." }
+  ]
+}

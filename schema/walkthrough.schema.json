@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code-review-helper.local/schema/walkthrough-1.0.json",
+  "title": "Code Review Helper walkthrough",
+  "description": "Guided walkthrough of a code change. Schema version 1.0.",
+  "type": "object",
+  "properties": {
+    "meta": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "pattern": "^1\\.\\d+$"
+        },
+        "title": {
+          "description": "Short name of the change.",
+          "type": "string"
+        },
+        "base": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "description": "Human-readable ref name, e.g. \"origin/main\".",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Commit SHA, or the synthetic identifier `crh prepare` printed for working-tree and patch-file inputs."
+            }
+          },
+          "required": [
+            "sha"
+          ]
+        },
+        "head": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "description": "Human-readable ref name, e.g. \"origin/main\".",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Commit SHA, or the synthetic identifier `crh prepare` printed for working-tree and patch-file inputs."
+            }
+          },
+          "required": [
+            "sha"
+          ]
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "refs",
+                "worktree",
+                "patch"
+              ],
+              "description": "How the change set was selected."
+            },
+            "patchFile": {
+              "description": "For mode \"patch\": path of the .diff/.patch file, relative to the repository root.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        "generator": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Free text: the harness and model that wrote this file."
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO 8601 timestamp."
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The original request in a few sentences."
+            },
+            "evolution": {
+              "default": [],
+              "description": "How the request changed over time, oldest first.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "when": {
+                    "description": "Timestamp, if known.",
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What changed about the request."
+                  },
+                  "trigger": {
+                    "description": "What caused the change.",
+                    "type": "string"
+                  },
+                  "journalRef": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "change"
+                ]
+              }
+            }
+          },
+          "required": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "base",
+        "head",
+        "source",
+        "generator",
+        "createdAt",
+        "request"
+      ]
+    },
+    "overview": {
+      "type": "object",
+      "properties": {
+        "story": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The change as a story, in a few sentences. Markdown allowed."
+        },
+        "readingOrder": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the steps are in this order."
+        }
+      },
+      "required": [
+        "story",
+        "readingOrder"
+      ]
+    },
+    "steps": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Stable, unique, kebab-case identifier."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Short title saying what this piece of the change does."
+          },
+          "chapter": {
+            "description": "Optional grouping shown in the outline. Consecutive steps with the same chapter are grouped.",
+            "type": "string",
+            "minLength": 1
+          },
+          "anchors": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path with forward slashes, exactly as it appears in the diff (the new path for renames, the old path for deleted files)."
+                },
+                "startLine": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "First line of the range (1-based, inclusive). Must be a line that appears in the diff."
+                },
+                "endLine": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "Last line of the range (1-based, inclusive). Must be a line that appears in the diff."
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "old",
+                    "new"
+                  ],
+                  "description": "\"new\" = line numbers in the changed file, \"old\" = line numbers in the file before the change (use for deleted code)."
+                }
+              },
+              "required": [
+                "file",
+                "startLine",
+                "endLine",
+                "side"
+              ],
+              "description": "A line range in the diff. It may span several hunks of the same file."
+            },
+            "description": "The diff ranges this step explains."
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why this change exists. Markdown allowed."
+          },
+          "how": {
+            "type": "string",
+            "minLength": 1,
+            "description": "How it works, for a senior engineer who is not an expert in this part of the stack. Markdown allowed."
+          },
+          "journalRefs": {
+            "default": [],
+            "description": "IDs of journal entries (e.g. \"D3\") that record the reasoning behind this step.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contextNotes": {
+            "default": [],
+            "description": "Stack-specific concepts the reader may not know.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The concept, e.g. \"React useEffect cleanup\"."
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "One to three sentences a senior engineer from another part of the stack needs in order to judge this code."
+                }
+              },
+              "required": [
+                "topic",
+                "note"
+              ]
+            }
+          },
+          "reviewFocus": {
+            "default": [],
+            "description": "What to scrutinise here: risks, edge cases, security, things the author was unsure of.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "journal",
+              "inferred"
+            ],
+            "description": "\"journal\" = the why was stated by the authoring agent in the journal; \"inferred\" = reconstructed from the code by the generator."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "anchors",
+          "why",
+          "how",
+          "provenance"
+        ]
+      }
+    },
+    "mechanical": {
+      "default": [],
+      "description": "Changes that do not deserve a step. Every changed line must be in a step or in here.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Repository-relative path as it appears in the diff."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One line saying why this needs no explanation (lockfile, generated code, pure rename, formatting...)."
+          },
+          "ranges": {
+            "description": "Omit to mark the whole file as mechanical; otherwise only these ranges.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "startLine": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "endLine": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "old",
+                    "new"
+                  ],
+                  "description": "\"new\" = line numbers in the changed file, \"old\" = line numbers in the file before the change (use for deleted code)."
+                }
+              },
+              "required": [
+                "startLine",
+                "endLine",
+                "side"
+              ]
+            }
+          }
+        },
+        "required": [
+          "file",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "meta",
+    "overview",
+    "steps"
+  ]
+}

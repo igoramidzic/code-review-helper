@@ -1,0 +1,10 @@
+# Written by crh. These are per-reviewer state and scratch files.
+# journal.md and walkthrough.json are meant to be committed with the branch.
+state.json
+qa.json
+questions/
+answers/
+generate-request.md
+generate-parts/
+walkthrough.schema.json
+walkthrough.html
