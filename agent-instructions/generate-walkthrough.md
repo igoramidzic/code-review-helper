@@ -18,7 +18,7 @@ description: Generate a guided review walkthrough (.review/walkthrough.json) of 
    crh prepare --patch <file.diff>          # a diff file, when the branch is not available locally
    ```
 
-   Add `--context "<text>"` or `--context-file <file>` to pass on anything the user told you about the change (a ticket, a description). If `crh` is not on the PATH, try `npx crh`, or ask the user where code-review-helper is checked out and run `node <that folder>/bin/crh.js`.
+   Add `--context "<text>"` or `--context-file <file>` to pass on anything the user told you about the change (a ticket, a description). If `crh` is not on the PATH, use `npx code-review-helper` in its place (the package is `code-review-helper`; never run `npx crh`, which is a different package), or ask the user where code-review-helper is checked out and run `node <that folder>/bin/crh.js`.
 
 2. **Follow the request file.** `crh prepare` writes `.review/generate-request.md` and prints its path. Read that file completely and do what it says. It contains the diff with line numbers, the journal if there is one, the writing rules, and the exact output format. For a large change it points to part files under `.review/generate-parts/`; read all of them.
 
