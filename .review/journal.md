@@ -249,3 +249,50 @@ Posting comments back to GitLab/GitHub, multi-user review, hosting, authenticati
 - Kind: shortcut
 - Detail: in patch mode, "show lines above/below" reads the working-tree file only if every new-side line of the patch matches it. Lines outside the hunks could still differ from the merge request's real file (for example if the local branch is ahead). Old-side context is never available in patch mode.
 - Files: src/core/changeset.ts
+
+## [D13] decision | 2026-12-07T16:37Z | One source for the generation guidance, used by both harness mode and direct mode
+
+- Chosen: the audience, splitting, ordering, writing and coverage rules live as text constants in `src/core/prompt.ts`. `crh prepare` embeds them in `.review/generate-request.md`; `crh generate` will send the same text to a model.
+- Alternatives: keep the rules in the generate-walkthrough skill and a second copy in the direct-mode prompt.
+- Why: the brief asks for a model-neutral prompt of which both modes are thin wrappers. With the rules inside the request file, a harness with no skill installed still works: "read .review/generate-request.md and follow it" is the whole instruction. The skill only says how to run `crh prepare` and `crh validate`.
+- Files: src/core/prompt.ts, src/core/prepare.ts, agent-instructions/generate-walkthrough.md
+
+## [D14] decision | 2026-12-07T16:37Z | Large diffs: part files plus a notes file, then one ordering pass
+
+- Chosen: above 2500 listing lines `crh prepare` writes the numbered diff to `.review/generate-parts/part-NN.md` (about 1200 lines each; files kept whole when they fit, otherwise split between hunks) and tells the agent to read part by part, append candidate steps to `generate-parts/notes.md`, then order the whole change and write the file.
+- Alternatives: one huge request file; one walkthrough fragment per part merged by crh.
+- Why: an agent that reads a 10k-line file in one go loses the early parts. Notes on disk survive context trimming. Merging fragments mechanically cannot produce a story order across parts, which is the point of the tool; the validator catches whatever the agent drops.
+- Files: src/core/prompt.ts (splitIntoParts), src/core/prepare.ts
+
+## [D15] decision | 2026-12-07T16:37Z | Per-harness instruction packages are generated, committed, and checked by a test
+
+- Chosen: `agent-instructions/<name>.md` are the sources (front matter: name, description). `scripts/build-instructions.mjs` writes Claude skills, an Antigravity always-on rule plus two skills, and a marked block for AGENTS.md / GEMINI.md. The generated files are committed; `--check` fails when they drift and runs in the unit tests. `crh install --harness <name>` copies them into a repository.
+- Alternatives: generate at install time only; hand-maintain each copy.
+- Why: on the work laptop people will copy these files by hand from the checkout, so they must exist without running anything. Committed copies drift unless something checks them.
+- Detail: for Claude the journal is a skill (as the brief specifies) plus a three-line marked block in CLAUDE.md, because a skill loads only when the model decides to and the journal must start before the first edit. For Antigravity the journal is a rule with `trigger: always_on` (C1). AGENTS.md gets the journal instructions in full and two pointers, since the files crh writes for generation and questions are self-contained.
+- Files: agent-instructions/, scripts/build-instructions.mjs, src/core/install.ts, tests/instructions.test.ts
+
+## [D16] decision | 2026-12-07T16:37Z | crh writes .review/.gitignore; journal.md and walkthrough.json are meant to be committed
+
+- Chosen: the first time crh writes into `.review/` it adds a `.gitignore` there listing its per-reviewer and scratch files (state, Q&A threads, questions, answers, the generate request and parts, the schema copy).
+- Alternatives: tell users to edit the repository's root .gitignore; ignore the whole folder.
+- Why: the journal and the walkthrough reach the reviewer through the branch, so the folder cannot be ignored wholesale, and a locked-down user should not have to touch project files to keep scratch files out of commits.
+- Files: src/core/state.ts (ensureReviewDir)
+
+## [D17] decision | 2026-12-07T16:37Z | Commits that only touch .review/ do not make a walkthrough stale
+
+- Chosen: when HEAD differs from `meta.head.sha`, validate and the viewer warn only if the two commits differ outside `.review/`.
+- Why: found while running harness mode on the sample repository: the walkthrough is written for HEAD, then committed, which moves HEAD. The old check warned "later commits are not covered" on every walkthrough that had been committed.
+- Files: src/core/session.ts, src/core/git.ts (differsOutsideReview)
+
+## [C2] change | 2026-12-07T16:45Z | Generation guidance extended after the end-to-end harness run
+
+- Trigger: milestone 3's end-to-end test. A cold agent (no knowledge of this project) was told only "Read .review/generate-request.md and follow it" in a sample repository built by `scripts/make-sample-repo.mjs`. Its walkthrough passed `crh validate` on the second run (the first failed on a leading slash in one path, which the validator's hint fixed) and I checked the result myself. Its report listed what it had to guess.
+- Change: the guidance now states that a line may be covered by more than one step and what to do when the touching rule pulls removed lines into the wrong step; that blank changed lines count; what `journalRefs` holds (any entry the step draws on) and when `provenance` is "journal" (a map or risk entry alone is not a recorded reason); that journal risks are prefixed with their ID in `reviewFocus` and the generator's own findings are welcome; where unjournalled changes and binary files go; how a ranged `mechanical` entry looks; length hints; that an authentication gate belongs with the entry point.
+- Files: src/core/prompt.ts, src/core/prepare.ts
+
+## [K3] risk | 2026-12-07T16:45Z | The end-to-end harness test is a manual run, not part of the test suite
+
+- Kind: shortcut
+- Detail: an automated test cannot contain a model. What is automated instead: the request file's contents, that a walkthrough copying the fixed meta validates (also after `.review/` is committed), part splitting, and install layouts. The cold-agent run has to be repeated by hand when the guidance changes; it was run with Claude only, not with Antigravity or Gemini CLI, which are not installed on this machine.
+- Files: tests/prepare.test.ts, src/core/prompt.ts

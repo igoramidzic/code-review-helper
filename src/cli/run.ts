@@ -5,7 +5,10 @@ import { parseArgs } from 'node:util';
 import type { SourceSpec } from '../core/changeset';
 import { ChangeSetError, findRoot, loadChangeSet } from '../core/changeset';
 import { GitError } from '../core/git';
+import type { Harness } from '../core/install';
+import { HARNESSES, runInstall } from '../core/install';
 import { packageVersion } from '../core/paths';
+import { readContextFile, runPrepare } from '../core/prepare';
 import { formatValidation, runValidate } from '../core/validate';
 import { startServer } from '../server/server';
 import { annotateFile } from '../shared/render';
@@ -41,6 +44,26 @@ Common options
 Run "crh <command> --help" for the options of one command.`;
 
 const COMMAND_HELP: Record<string, string> = {
+  prepare: `crh prepare [--base <ref> --head <ref> | --worktree | --patch <file>] [--context <text>] [--context-file <file>]
+
+Writes .review/generate-request.md: the diff with line numbers, the journal, the writing rules and the
+output format. Give that file to any coding agent ("read .review/generate-request.md and follow it").
+The agent writes .review/walkthrough.json and runs "crh validate" until it passes. No API key involved.
+
+  --context <text>        Extra information for the generator (ticket text, a description of the change)
+  --context-file <file>   The same, read from a file
+  --part-lines <n>        For large diffs: target size of each part file in lines (default 1200)`,
+  install: `crh install --harness <claude|antigravity|agents-md|gemini>
+
+Copies the agent instructions into the repository, in the layout that harness reads:
+
+  claude       .claude/skills/{review-journal,generate-walkthrough,answer-review-questions}/SKILL.md
+               and a short marked block in CLAUDE.md that makes the journal start on its own
+  antigravity  .agents/rules/review-journal.md (always on) and .agents/skills/<name>/SKILL.md
+  agents-md    a marked block in AGENTS.md (Codex, Cursor and other tools that read it)
+  gemini       the same block in GEMINI.md
+
+Running it again updates the files in place. Text outside the marked block is never touched.`,
   validate: `crh validate [--snap] [--json] [--base <ref> --head <ref> | --worktree | --patch <file>]
 
 Parses the real diff and fails (exit code 1) if any changed line is neither inside a step
@@ -71,6 +94,10 @@ interface Flags {
   port?: string;
   'no-open'?: boolean;
   write?: string;
+  context?: string;
+  'context-file'?: string;
+  'part-lines'?: string;
+  harness?: string;
   help?: boolean;
   version?: boolean;
 }
@@ -94,6 +121,10 @@ function parse(argv: string[]): { command: string | undefined; flags: Flags; res
         port: { type: 'string' },
         'no-open': { type: 'boolean' },
         write: { type: 'string' },
+        context: { type: 'string' },
+        'context-file': { type: 'string' },
+        'part-lines': { type: 'string' },
+        harness: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -165,6 +196,44 @@ async function commandView(flags: Flags, root: string, cwd: string): Promise<num
   return 0;
 }
 
+function positiveInt(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) throw new UsageError(`${flag} needs a positive whole number.`);
+  return n;
+}
+
+async function commandPrepare(flags: Flags, root: string, cwd: string): Promise<number> {
+  const context = [flags.context, flags['context-file'] ? await readContextFile(path.resolve(cwd, flags['context-file'])) : undefined].filter(Boolean).join('\n\n');
+  const partLines = positiveInt(flags['part-lines'], '--part-lines');
+  const result = await runPrepare({
+    root,
+    spec: specFromFlags(flags, cwd) ?? { mode: 'refs' },
+    ...(context ? { context } : {}),
+    ...(partLines ? { partLines, inlineLines: partLines } : {}),
+  });
+  const cs = result.changeset;
+  const rel = (p: string) => path.relative(cs.root, p).split(path.sep).join('/');
+  console.log(`Change set: ${cs.diff.files.length} file(s), ${result.listingLines} listing lines (${cs.command})`);
+  console.log(result.journalFound ? 'Journal:    .review/journal.md found and included' : 'Journal:    none found; every step will be marked "inferred"');
+  console.log(`Wrote       ${rel(result.requestPath)}`);
+  if (result.partPaths.length) console.log(`            ${result.partPaths.length} part files under ${rel(path.dirname(result.partPaths[0]!))}/`);
+  if (result.existingWalkthrough) console.log('Note:       .review/walkthrough.json already exists and will be replaced by the agent.');
+  console.log('\nNext: tell your coding agent\n');
+  console.log('  Read .review/generate-request.md and follow it.\n');
+  console.log('Then run "crh view".');
+  return 0;
+}
+
+async function commandInstall(flags: Flags, root: string): Promise<number> {
+  if (!flags.harness || !(HARNESSES as readonly string[]).includes(flags.harness)) {
+    throw new UsageError(`Pass --harness with one of: ${HARNESSES.join(', ')}.`);
+  }
+  const result = await runInstall(root, flags.harness as Harness);
+  for (const f of result.files) console.log(`${f.action.padEnd(9)} ${f.path}`);
+  return 0;
+}
+
 async function commandDiff(flags: Flags, root: string, cwd: string): Promise<number> {
   const cs = await loadChangeSet(root, specFromFlags(flags, cwd) ?? { mode: 'refs' });
   process.stdout.write(`${cs.diff.files.map(annotateFile).join('\n')}\n`);
@@ -205,6 +274,10 @@ export async function run(argv: string[], cwd = process.cwd()): Promise<number> 
       return commandValidate(flags, root, cwd);
     case 'view':
       return commandView(flags, root, cwd);
+    case 'prepare':
+      return commandPrepare(flags, root, cwd);
+    case 'install':
+      return commandInstall(flags, root);
     case 'schema':
       return commandSchema(flags, cwd);
     case 'diff':

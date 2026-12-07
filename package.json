@@ -18,7 +18,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "npm run build:cli && npm run build:web && npm run build:schema",
+    "build": "npm run build:instructions && npm run build:cli && npm run build:web && npm run build:schema",
     "build:web": "vite build --config vite.web.config.ts",
     "build:cli": "vite build --config vite.cli.config.ts",
     "build:instructions": "node scripts/build-instructions.mjs",

@@ -1,8 +1,29 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { StateFile, WalkthroughState } from '../shared/types';
 import { EMPTY_STATE } from '../shared/types';
 import { REVIEW_FILES, reviewDir } from './paths';
+
+const GITIGNORE = `# Written by crh. These are per-reviewer state and scratch files.
+# journal.md and walkthrough.json are meant to be committed with the branch.
+state.json
+qa.json
+questions/
+answers/
+generate-request.md
+generate-parts/
+walkthrough.schema.json
+`;
+
+/** Create `.review/` with a .gitignore for crh's scratch files (never overwrites an existing one). */
+export async function ensureReviewDir(root: string): Promise<string> {
+  const dir = reviewDir(root);
+  await mkdir(dir, { recursive: true });
+  const ignore = path.join(dir, '.gitignore');
+  if (!existsSync(ignore)) await writeFile(ignore, GITIGNORE, 'utf8');
+  return dir;
+}
 
 /** Read a JSON file, returning `fallback` when it is missing or unreadable. */
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
@@ -38,6 +59,7 @@ export async function saveState(root: string, headSha: string, state: Walkthroug
     if (status === 'understood' || status === 'skipped') clean.steps[id] = status;
   }
   const next: StateFile = { version: 1, walkthroughs: { ...(file.walkthroughs ?? {}), [headSha]: clean } };
+  await ensureReviewDir(root);
   await writeJsonAtomic(stateFile(root), next);
   return clean;
 }

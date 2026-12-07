@@ -94,3 +94,12 @@ export async function untrackedFiles(cwd: string): Promise<string[]> {
 export function showFile(cwd: string, rev: string, file: string): Promise<string | null> {
   return tryGit(cwd, ['show', `${rev}:${file}`]);
 }
+
+/** True when two commits differ in anything other than crh's own `.review/` folder. */
+export async function differsOutsideReview(cwd: string, a: string, b: string): Promise<boolean> {
+  try {
+    return (await git(cwd, ['diff', '--name-only', a, b, '--', '.', ':(exclude).review'])).trim() !== '';
+  } catch {
+    return true;
+  }
+}

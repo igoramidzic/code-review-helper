@@ -9,7 +9,7 @@ import type { ChangeSetInfo, SessionData } from '../shared/types';
 import { EMPTY_STATE } from '../shared/types';
 import type { ChangeSet, SourceSpec } from './changeset';
 import { ChangeSetError, loadChangeSet, specFromMeta } from './changeset';
-import { GitError, resolveSha } from './git';
+import { GitError, differsOutsideReview, resolveSha } from './git';
 import { REVIEW_FILES, packageVersion, reviewDir } from './paths';
 
 export interface LoadedReview {
@@ -95,7 +95,8 @@ async function staleness(wt: Walkthrough, cs: ChangeSet, overridden: boolean): P
   }
   if (cs.mode === 'refs' && cs.isGit) {
     const current = await resolveSha(cs.root, 'HEAD');
-    if (current && current !== wt.meta.head.sha) {
+    // Committing the journal or the walkthrough itself moves HEAD without changing what is reviewed.
+    if (current && current !== wt.meta.head.sha && (await differsOutsideReview(cs.root, wt.meta.head.sha, current))) {
       return `HEAD is now ${current.slice(0, 10)}, but this walkthrough describes ${wt.meta.head.sha.slice(0, 10)}. Later commits are not covered; regenerate the walkthrough to include them.`;
     }
   }
