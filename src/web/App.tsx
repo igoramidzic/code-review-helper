@@ -1,5 +1,6 @@
 import { ArrowBendUpRightIcon, ArrowCounterClockwiseIcon, ArrowLeftIcon, ArrowRightIcon, ChatCircleIcon, CheckIcon, ClockCounterClockwiseIcon, KeyboardIcon, MoonIcon, SidebarSimpleIcon, SunIcon, WarningIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { JournalEntry } from '../shared/journal';
 import type { QaMessage, SessionData, StepStatus, WalkthroughState } from '../shared/types';
 import { askQuestion, clearTokenCache, fetchSession, isExport, persistState, subscribe } from './api';
@@ -154,19 +155,42 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
     return () => window.removeEventListener('pagehide', flush);
   }, []);
 
+  // Where navigation is heading: a page change lands a frame later, after the transition's snapshot, so quick repeated
+  // presses must count from here rather than from the page still on screen.
+  const target = useRef(page.id);
+  const navCount = useRef(0);
+  // Moving between pages scrolls the old page up and out and the new one in from below, or the other way when going back.
   const go = useCallback(
     (id: string) => {
-      setCurrent(id);
-      main.current?.scrollTo({ top: 0 });
+      const to = pages.findIndex((p) => p.id === id);
+      const from = Math.max(0, pages.findIndex((p) => p.id === target.current));
+      target.current = id;
+      const show = () => {
+        setCurrent(id);
+        main.current?.scrollTo({ top: 0 });
+      };
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (to === from || reduced || !document.startViewTransition) {
+        show();
+        return;
+      }
+      const nav = (navCount.current += 1);
+      document.documentElement.dataset.nav = to > from ? 'forward' : 'back';
+      const transition = document.startViewTransition(() => flushSync(show));
+      // A quick second move starts its own transition before this one ends; leave its direction alone.
+      void transition.finished.finally(() => {
+        if (navCount.current === nav) delete document.documentElement.dataset.nav;
+      });
     },
-    [],
+    [pages],
   );
   const move = useCallback(
     (delta: number) => {
-      const next = pages[Math.min(pages.length - 1, Math.max(0, index + delta))]!;
+      const from = Math.max(0, pages.findIndex((p) => p.id === target.current));
+      const next = pages[Math.min(pages.length - 1, Math.max(0, from + delta))]!;
       go(next.id);
     },
-    [pages, index, go],
+    [pages, go],
   );
   // Marking a step moves on; marking it the same way again undoes the mark and stays.
   const mark = useCallback(
@@ -306,7 +330,7 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
         <div className="flex min-h-0">
           {outline ? <Sidebar session={session} pages={pages} current={page.id} progress={progress} questionCounts={questionCounts} onSelect={go} /> : null}
 
-          <div className="min-w-0 flex-1 overflow-y-auto" ref={main}>
+          <div className="page-view min-w-0 flex-1 overflow-y-auto" ref={main}>
             {page.kind === 'overview' ? <OverviewPage session={session} onOpenHistory={() => setPanel('history')} /> : null}
             {step ? (
               <StepPage

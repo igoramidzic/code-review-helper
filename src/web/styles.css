@@ -391,6 +391,63 @@
     }
   }
 
+  /* Page changes: the old page slides up and out while the new one slides in from below (reversed going back). */
+  .page-view {
+    view-transition-name: page;
+  }
+
+  ::view-transition-group(page) {
+    overflow: clip;
+    animation-duration: 0s;
+  }
+
+  ::view-transition-old(page),
+  ::view-transition-new(page) {
+    animation-duration: 180ms;
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    animation-fill-mode: both;
+    height: 100%;
+    object-fit: none;
+    object-position: top;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+
+  :root[data-nav="forward"]::view-transition-old(page) {
+    animation-name: page-out-up;
+  }
+
+  :root[data-nav="forward"]::view-transition-new(page) {
+    animation-name: page-in-up;
+  }
+
+  :root[data-nav="back"]::view-transition-old(page) {
+    animation-name: page-out-down;
+  }
+
+  :root[data-nav="back"]::view-transition-new(page) {
+    animation-name: page-in-down;
+  }
+
+  @keyframes page-out-up {
+    to { transform: translateY(-100%); }
+  }
+
+  @keyframes page-in-up {
+    from { transform: translateY(100%); }
+  }
+
+  @keyframes page-out-down {
+    to { transform: translateY(100%); }
+  }
+
+  @keyframes page-in-down {
+    from { transform: translateY(-100%); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .qa-launcher,
     .qa-popup,
