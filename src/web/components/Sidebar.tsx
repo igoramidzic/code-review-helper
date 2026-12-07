@@ -1,5 +1,5 @@
 import { ArrowBendUpRightIcon, BookOpenTextIcon, CheckCircleIcon, CircleIcon, GearSixIcon, WarningIcon } from '@phosphor-icons/react';
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { Step } from '../../shared/schema';
 import type { SessionData, WalkthroughState } from '../../shared/types';
 import { Badge } from '@/components/ui/badge';
@@ -34,8 +34,29 @@ export function Sidebar({ session, pages, current, progress, questionCounts, onS
   let lastChapter: string | undefined;
   let stepNumber = 0;
   let firstExtra = true;
+
+  // Keep the current page in sight as the keyboard moves through the outline: scroll only when it is out of view,
+  // and bring a chapter's heading along with its first step.
+  const nav = useRef<HTMLElement>(null);
+  const placed = useRef(false);
+  useEffect(() => {
+    const list = nav.current;
+    const item = list?.querySelector<HTMLElement>('[aria-current="step"]')?.closest('li');
+    if (!list || !item) return;
+    const prev = item.previousElementSibling as HTMLElement | null;
+    const origin = list.getBoundingClientRect().top - list.scrollTop;
+    const top = (prev?.dataset.chapter !== undefined ? prev : item).getBoundingClientRect().top - origin;
+    const bottom = item.getBoundingClientRect().bottom - origin;
+    const margin = 24;
+    let to: number | null = null;
+    if (top - margin < list.scrollTop) to = top - margin;
+    else if (bottom + margin > list.scrollTop + list.clientHeight) to = bottom + margin - list.clientHeight;
+    if (to !== null) list.scrollTo({ top: Math.max(0, to), behavior: placed.current ? 'smooth' : 'instant' });
+    placed.current = true;
+  }, [current]);
+
   return (
-    <nav className="w-72 shrink-0 overflow-y-auto border-r bg-background px-2 pt-3 pb-6 max-[1100px]:w-60" aria-label="Outline" data-testid="outline">
+    <nav ref={nav} className="w-72 shrink-0 overflow-y-auto border-r bg-background px-2 pt-3 pb-6 max-[1100px]:w-60" aria-label="Outline" data-testid="outline">
       <ol className="grid gap-px">
         {pages.map((p) => {
           const active = p.id === current;
@@ -43,7 +64,7 @@ export function Sidebar({ session, pages, current, progress, questionCounts, onS
             const step = p.step!;
             stepNumber++;
             const chapterHead =
-              step.chapter !== lastChapter && step.chapter ? <li className="mx-2.5 mt-4 mb-1 text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase">{step.chapter}</li> : null;
+              step.chapter !== lastChapter && step.chapter ? <li data-chapter="" className="mx-2.5 mt-4 mb-1 text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase">{step.chapter}</li> : null;
             lastChapter = step.chapter;
             const status = progress.steps[step.id];
             const questions = questionCounts.get(step.id) ?? 0;
