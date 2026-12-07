@@ -1,8 +1,9 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { runExport } from '../src/core/export';
 import { createQaService } from '../src/core/qa-service';
 import type { RunningServer } from '../src/server/server';
 import { startServer } from '../src/server/server';
@@ -151,4 +152,37 @@ test('code the walkthrough leaves out is shown as uncovered', async ({ page }) =
   await expect(region).toHaveCount(1);
   await expect(region).toContainText('db/migrations/002_shipment_events.sql');
   await expect(region).toContainText('CREATE TABLE shipment_events');
+});
+
+test('the exported HTML file works from disk without a server or network', async ({ page }) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'crh-export-')));
+  cpSync(path.join(fixture, 'changes.diff'), path.join(dir, 'changes.diff'));
+  for (const name of ['walkthrough.json', 'journal.md']) cpSync(path.join(fixture, '.review', name), path.join(dir, '.review', name));
+  const { file } = await runExport({ root: dir });
+
+  const errors: string[] = [];
+  const requests: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('request', (r) => {
+    if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) requests.push(r.url());
+  });
+
+  await page.goto(pathToFileURL(file).href);
+  await expect(page.getByTestId('overview-page')).toBeVisible();
+  await expect(page.getByText('read-only export')).toBeVisible();
+  await expect(page.getByTestId('open-qa')).toHaveCount(0);
+  await page.keyboard.press('j');
+  await expect(page.getByTestId('step-title')).toContainText('webhook');
+  // Syntax highlighting comes from the embedded tokens.
+  await expect(page.locator('[data-testid="diff-file"] span[style*="--l"]').first()).toBeVisible();
+  await page.keyboard.press('u');
+  await expect(page.getByTestId('progress-text')).toContainText('1/11 understood');
+  await page.getByTestId('outline-uncovered').click();
+  await expect(page.getByTestId('coverage-ok')).toBeVisible();
+
+  expect(errors).toEqual([]);
+  expect(requests).toEqual([]);
 });

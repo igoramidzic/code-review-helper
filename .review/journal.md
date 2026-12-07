@@ -331,3 +331,41 @@ Posting comments back to GitLab/GitHub, multi-user review, hosting, authenticati
 - Kind: risk
 - Detail: there are no Anthropic credentials on this machine. The adapter is tested through the official SDK against a local stand-in server (request body, beta header, streaming, refusal, cut-off, bad credentials). A real call could still be rejected, for example if the account's model does not accept `thinking` or the fallback beta; both can be switched off in the config.
 - Files: src/providers/anthropic.ts, tests/providers.test.ts
+
+## [D22] decision | 2026-12-07T16:56Z | Direct generation validates each part on its own, then runs one ordering pass
+
+- Chosen: `crh generate` asks for the whole document when the diff fits (2500 listing lines), re-prompting with the validator's findings up to `generate.maxAttempts` (3). Larger diffs go part by part: each part returns `{steps, mechanical}` and is validated against only its own hunks with the same re-prompt loop; a final call returns the story order, chapters, overview and request summary. `meta.base`, `meta.head`, `meta.source`, `generator` and `createdAt` are always set by crh, never by the model.
+- Alternatives: one validation loop over the merged document; letting the ordering pass rewrite steps.
+- Why: parts partition the hunks, so parts that each pass add up to full coverage, and a failing part can be retried without resending the rest. An ordering pass that only returns ids cannot break coverage. If attempts run out the file is still written and the command exits 1, so the viewer can show what is missing.
+- Files: src/core/generate.ts, tests/generate.test.ts
+
+## [D23] decision | 2026-12-07T16:56Z | The export is the normal viewer bundle with the data embedded and a no-network policy
+
+- Chosen: `crh export` inlines the built script and stylesheet into one HTML file, embeds the session (walkthrough, diff, coverage, journal, precomputed highlighting) as a JSON block, and adds a content security policy with `connect-src 'none'`. No Q&A threads are included. Default path `.review/walkthrough.html`, which crh's .gitignore keeps out of commits.
+- Alternatives: a separate static renderer; including the reviewer's Q&A.
+- Why: one code path for rendering, and the page provably cannot call out. Q&A threads are one reviewer's notes; a file that gets passed around should not carry them by accident.
+- Files: src/core/export.ts, src/web/api.ts, tests/export.test.ts, e2e/viewer.spec.ts
+
+## [D24] decision | 2026-12-07T16:56Z | No vertex-gemini adapter in version 1
+
+- Chosen: skip the optional adapter.
+- Why: the brief makes it optional "if cheap". Doing it properly means Google's auth flow and SDK, which cannot be tested here; the `command` adapter with the Gemini CLI and the `openai-compatible` adapter cover the same use.
+- Files: README.md
+
+## [K5] risk | 2026-12-07T16:56Z | Three of the four `command` examples in the README are unverified
+
+- Kind: risk
+- Detail: only `claude -p` was run. The Gemini CLI, Antigravity CLI (`agy`) and Ollama examples come from documentation or source code and are labelled "unverified" in the README; `agy` reading a prompt from standard input is not documented, so its example passes a file path instead. None of this affects the default file bridge.
+- Files: README.md
+
+## [K6] risk | 2026-12-07T16:56Z | Nothing has been run on Windows
+
+- Kind: risk
+- Detail: path handling is tested with Windows path semantics (`path.win32`), CRLF diffs and backslash paths, and no shell scripts are used, but the tool itself has only run on macOS. Untested there: opening the browser (K1), `fs.watch` on the answers folder (covered by the 2 s poll), the `command` adapter under cmd.exe, and `npm link` shims under a restricted PowerShell policy (the README gives fallbacks).
+- Files: src/cli/run.ts, src/core/qa-service.ts, src/providers/command.ts
+
+## [K7] risk | 2026-12-07T17:06Z | Direct generation ran against a real model once, single-document path only
+
+- Kind: risk
+- Detail: `crh generate` with the `command` provider (`claude -p`) on the sample repository wrote a walkthrough that passed `crh validate` on the first attempt (301 changed lines: 282 in 13 steps, 19 mechanical; about three minutes). Not run against a real model: the part-by-part path with its ordering pass, the re-prompt loop (the first answer was already complete), and generation through the `anthropic` and `openai-compatible` adapters. Those are covered by tests with a scripted provider only.
+- Files: src/core/generate.ts

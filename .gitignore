@@ -13,3 +13,4 @@ test-results/
 **/.review/generate-request.md
 **/.review/generate-parts/
 **/.review/walkthrough.schema.json
+**/.review/walkthrough.html

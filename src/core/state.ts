@@ -14,14 +14,19 @@ answers/
 generate-request.md
 generate-parts/
 walkthrough.schema.json
+walkthrough.html
 `;
 
-/** Create `.review/` with a .gitignore for crh's scratch files (never overwrites an existing one). */
+/** Create `.review/` with a .gitignore for crh's scratch files. A .gitignore the user wrote is left alone. */
 export async function ensureReviewDir(root: string): Promise<string> {
   const dir = reviewDir(root);
   await mkdir(dir, { recursive: true });
   const ignore = path.join(dir, '.gitignore');
-  if (!existsSync(ignore)) await writeFile(ignore, GITIGNORE, 'utf8');
+  // Our file starts with the marker line and is kept current across versions; delete that line to take it over.
+  const current = existsSync(ignore) ? await readFile(ignore, 'utf8') : null;
+  if (current === null || (current !== GITIGNORE && current.startsWith(GITIGNORE.split('\n')[0]!))) {
+    await writeFile(ignore, GITIGNORE, 'utf8');
+  }
   return dir;
 }
 

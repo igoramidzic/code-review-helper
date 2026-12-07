@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util';
 import type { SourceSpec } from '../core/changeset';
 import { ChangeSetError, findRoot, loadChangeSet } from '../core/changeset';
 import { describeConfig, loadConfig } from '../core/config';
+import { runExport } from '../core/export';
+import { runGenerate } from '../core/generate';
 import { GitError } from '../core/git';
 import type { Harness } from '../core/install';
 import { HARNESSES, runInstall } from '../core/install';
@@ -56,6 +58,24 @@ The agent writes .review/walkthrough.json and runs "crh validate" until it passe
   --context <text>        Extra information for the generator (ticket text, a description of the change)
   --context-file <file>   The same, read from a file
   --part-lines <n>        For large diffs: target size of each part file in lines (default 1200)`,
+  generate: `crh generate [--provider <name>] [--model <id>] [--max-attempts <n>] [--context <text>] [--context-file <file>]
+             [--base <ref> --head <ref> | --worktree | --patch <file>]
+
+Writes .review/walkthrough.json by sending the diff, the journal and the writing rules to the
+configured model provider (command, anthropic or openai-compatible; see "crh config"). Each answer
+is checked by the coverage validator and sent back with the findings until it passes.
+Large diffs are generated part by part, followed by one ordering pass.
+
+  --max-attempts <n>   Attempts per model answer before giving up (default 3)
+  --part-lines <n>     Diff lines per part for large changes (default 1200)
+
+The file is written even if some lines stay uncovered (exit code 1); the viewer lists them under
+"Uncovered changes". With no provider configured, use "crh prepare" instead.`,
+  export: `crh export [--out <file>]
+
+Writes one self-contained, read-only HTML file (default .review/walkthrough.html) with the
+walkthrough, the diff and its syntax highlighting inlined. It opens from disk, makes no network
+requests, and has no Q&A. Progress is kept in the browser that opens it.`,
   install: `crh install --harness <claude|antigravity|agents-md|gemini>
 
 Copies the agent instructions into the repository, in the layout that harness reads:
@@ -112,6 +132,8 @@ interface Flags {
   port?: string;
   'no-open'?: boolean;
   write?: string;
+  out?: string;
+  'max-attempts'?: string;
   context?: string;
   'context-file'?: string;
   'part-lines'?: string;
@@ -141,6 +163,8 @@ function parse(argv: string[]): { command: string | undefined; flags: Flags; res
         port: { type: 'string' },
         'no-open': { type: 'boolean' },
         write: { type: 'string' },
+        out: { type: 'string' },
+        'max-attempts': { type: 'string' },
         context: { type: 'string' },
         'context-file': { type: 'string' },
         'part-lines': { type: 'string' },
@@ -289,6 +313,50 @@ async function commandPrepare(flags: Flags, root: string, cwd: string): Promise<
   return 0;
 }
 
+async function commandGenerate(flags: Flags, root: string, cwd: string): Promise<number> {
+  const config = await resolveConfig(flags, root);
+  const provider = await createProvider(config, root);
+  if (!provider) {
+    throw new UsageError(
+      'No model provider is configured, so there is nothing to call. Either run "crh prepare" and let your coding agent write the walkthrough (no key needed), or pass --provider command|anthropic|openai-compatible (see "crh config --help").',
+    );
+  }
+  const context = [flags.context, flags['context-file'] ? await readContextFile(path.resolve(cwd, flags['context-file'])) : undefined].filter(Boolean).join('\n\n');
+  const partLines = positiveInt(flags['part-lines'], '--part-lines');
+  console.log(`Provider: ${provider.label} (from ${config.providerSource}). The diff and the journal are sent there and nowhere else.`);
+  const result = await runGenerate({
+    root,
+    spec: specFromFlags(flags, cwd) ?? { mode: 'refs' },
+    provider,
+    maxAttempts: positiveInt(flags['max-attempts'], '--max-attempts') ?? config.generate.maxAttempts,
+    ...(context ? { context } : {}),
+    ...(partLines ? { partLines, inlineLines: partLines } : {}),
+    progress: (message) => console.log(`  ${message}`),
+  });
+  if (!result.walkthroughPath) {
+    console.error(`crh: the provider never returned a usable walkthrough (${result.calls} call(s)). Nothing was written.`);
+    return 1;
+  }
+  console.log('');
+  console.log(formatValidation(await runValidate({ root: result.changeset.root })));
+  if (!result.ok) console.log('\nThe file was written anyway. "crh view" shows what is missing under "Uncovered changes"; run "crh generate" again or fix the file by hand.');
+  return result.ok ? 0 : 1;
+}
+
+async function commandExport(flags: Flags, root: string, cwd: string): Promise<number> {
+  const spec = specFromFlags(flags, cwd);
+  const result = await runExport({
+    root,
+    ...(flags.walkthrough ? { walkthroughPath: path.resolve(cwd, flags.walkthrough) } : {}),
+    ...(spec ? { spec } : {}),
+    ...(flags.out ? { out: path.resolve(cwd, flags.out) } : {}),
+  });
+  console.log(`Wrote ${result.file} (${Math.round(result.bytes / 1024)} kB)`);
+  if (result.uncoveredLines > 0) console.log(`Note: ${result.uncoveredLines} changed line(s) are not covered by the walkthrough; the page lists them under "Uncovered changes".`);
+  console.log('The file is self-contained and read-only. It contains the diff: share it only with people who may see the code.');
+  return 0;
+}
+
 async function commandInstall(flags: Flags, root: string): Promise<number> {
   if (!flags.harness || !(HARNESSES as readonly string[]).includes(flags.harness)) {
     throw new UsageError(`Pass --harness with one of: ${HARNESSES.join(', ')}.`);
@@ -340,6 +408,10 @@ export async function run(argv: string[], cwd = process.cwd()): Promise<number> 
       return commandView(flags, root, cwd);
     case 'prepare':
       return commandPrepare(flags, root, cwd);
+    case 'generate':
+      return commandGenerate(flags, root, cwd);
+    case 'export':
+      return commandExport(flags, root, cwd);
     case 'install':
       return commandInstall(flags, root);
     case 'questions':
