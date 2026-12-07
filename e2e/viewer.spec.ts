@@ -125,7 +125,11 @@ test('a question is saved for the agent and the answer file shows up in the draw
   expect(copied).toContain('api/src/routes/webhooks.ts');
   expect(copied).toContain('timingSafeEqual(');
 
-  await page.getByTestId('qa-ask').click();
+  // Cmd+Enter (Ctrl+Enter elsewhere) adds a line; Enter sends.
+  const box = page.getByTestId('qa-input');
+  await box.press('ControlOrMeta+Enter');
+  await expect(box).toHaveValue('Why timingSafeEqual and not ===?\n');
+  await box.press('Enter');
   await expect(page.getByTestId('qa-pending')).toContainText('.review/questions/q-');
   const questions = readdirSync(path.join(root, '.review', 'questions'));
   expect(questions).toHaveLength(1);

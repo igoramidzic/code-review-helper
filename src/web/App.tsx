@@ -5,7 +5,7 @@ import type { QaMessage, SessionData, StepStatus, WalkthroughState } from '../sh
 import { askQuestion, clearTokenCache, fetchSession, isExport, persistState, subscribe } from './api';
 import { HistoryPanel } from './components/HistoryPanel';
 import { MechanicalPage, OverviewPage, ProblemScreen, StepPage, UncoveredPage } from './components/Pages';
-import { QaDrawer } from './components/QaDrawer';
+import { QaChat, QaLauncher } from './components/QaChat';
 import type { Page } from './components/Sidebar';
 import { Sidebar } from './components/Sidebar';
 import { Notice } from './components/Notice';
@@ -103,10 +103,19 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
   const [progress, setProgress] = useState<WalkthroughState>(session.state);
   const [current, setCurrent] = useState<string>(() => (session.state.current && pages.some((p) => p.id === session.state.current) ? session.state.current : 'overview'));
   const [outline, setOutline] = useState(true);
-  const [panel, setPanel] = useState<'none' | 'qa' | 'history' | 'keys'>('none');
+  const [panel, setPanel] = useState<'none' | 'history' | 'keys'>('none');
+  // The questions chat sits beside the page rather than over it, so it can stay open while moving between steps.
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatFocus, setChatFocus] = useState(0);
+  const openChat = useCallback(() => {
+    setChatOpen(true);
+    setChatFocus((n) => n + 1);
+  }, []);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const main = useRef<HTMLDivElement>(null);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -182,7 +191,9 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
       const target = e.target as HTMLElement | null;
       const typing = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable);
       if (e.key === 'Escape') {
-        setPanel('none');
+        // One level at a time: an open sheet first, then the chat.
+        if (panelRef.current !== 'none') setPanel('none');
+        else setChatOpen(false);
         (document.activeElement as HTMLElement | null)?.blur();
         return;
       }
@@ -210,7 +221,7 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
           setPanel((p) => (p === 'history' ? 'none' : 'history'));
           break;
         case '?':
-          if (!isExport) setPanel('qa');
+          if (!isExport) openChat();
           break;
         default:
           return;
@@ -219,7 +230,7 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [move, mark]);
+  }, [move, mark, openChat]);
 
   const journalEntries = useMemo(() => new Map<string, JournalEntry>((session.journal?.entries ?? []).map((e) => [e.id, e])), [session.journal]);
   const questionCounts = useMemo(() => {
@@ -273,7 +284,7 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
             <span className="sr-only xl:not-sr-only">Request &amp; history</span> <Kbd className="hidden xl:inline-flex">h</Kbd>
           </Button>
           {!isExport ? (
-            <Button variant="ghost" size="sm" onClick={() => setPanel(panel === 'qa' ? 'none' : 'qa')} data-testid="open-qa">
+            <Button variant="ghost" size="sm" onClick={() => (chatOpen ? setChatOpen(false) : openChat())} aria-pressed={chatOpen} data-testid="open-qa">
               <ChatCircleIcon data-icon="inline-start" />
               <span className="sr-only xl:not-sr-only">Ask</span> <Kbd className="hidden xl:inline-flex">?</Kbd>
             </Button>
@@ -359,7 +370,12 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
         </footer>
 
         {panel === 'history' ? <HistoryPanel session={session} highlight={highlight} onClose={() => setPanel('none')} /> : null}
-        {panel === 'qa' && !isExport ? <QaDrawer session={session} step={step} messages={step ? session.qa.messages.filter((m) => m.stepId === step.id) : []} onAsk={ask} onClose={() => setPanel('none')} /> : null}
+        {!isExport ? (
+          <>
+            {step ? <QaLauncher open={chatOpen} onOpen={openChat} /> : null}
+            <QaChat session={session} step={step} messages={step ? session.qa.messages.filter((m) => m.stepId === step.id) : []} open={chatOpen} focusSignal={chatFocus} onAsk={ask} onClose={() => setChatOpen(false)} />
+          </>
+        ) : null}
         {panel === 'keys' ? (
           <Sheet open onOpenChange={(open) => !open && setPanel('none')}>
             <SheetContent aria-describedby={undefined} data-testid="keys-panel">

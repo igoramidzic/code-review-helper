@@ -266,3 +266,137 @@
     @apply opacity-50;
   }
 }
+
+/* ---- The questions chat (QaChat.tsx) ----
+ * A launcher in the bottom right corner, above the step navigation bar, opens
+ * a chat window that grows out of that corner. Expanded, it becomes a large
+ * card over a dimmed page. On phones it is a sheet from the bottom edge. */
+
+:root {
+  /* Clears the navigation bar at the bottom of the screen. */
+  --qa-offset: 4.25rem;
+  --qa-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --qa-grow: 0.34s var(--qa-ease-out);
+}
+
+@layer components {
+  .qa-launcher {
+    @apply fixed z-30 inline-flex h-10 items-center gap-2.5 bg-primary pr-2.5 pl-3.5 text-xs font-medium whitespace-nowrap text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+    right: 1.25rem;
+    bottom: var(--qa-offset);
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--primary-foreground) 14%, transparent),
+      0 2px 5px rgb(0 0 0 / 0.12),
+      0 12px 28px -8px rgb(0 0 0 / 0.35);
+    transition:
+      opacity 0.25s ease,
+      transform 0.35s var(--qa-ease-out),
+      box-shadow 0.2s ease;
+  }
+
+  .qa-launcher:hover {
+    transform: translateY(-2px);
+  }
+
+  .qa-launcher:active {
+    transform: translateY(0) scale(0.97);
+  }
+
+  .qa-launcher[data-state="open"] {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(10px) scale(0.92);
+  }
+
+  .qa-popup {
+    @apply fixed z-40 flex flex-col overflow-hidden bg-popover text-xs/relaxed text-popover-foreground;
+    right: 1.25rem;
+    bottom: var(--qa-offset);
+    width: min(27rem, calc(100vw - 2.5rem));
+    height: min(40rem, calc(100dvh - var(--qa-offset) - 4rem));
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+      0 8px 20px rgb(0 0 0 / 0.12),
+      0 24px 60px -16px rgb(0 0 0 / 0.35);
+    /* Grows out of the launcher's corner. */
+    transform-origin: bottom right;
+    opacity: 0;
+    transform: translateY(12px) scale(0.94);
+    visibility: hidden;
+    transition:
+      opacity 0.16s ease,
+      transform 0.2s cubic-bezier(0.4, 0, 1, 1),
+      visibility 0s linear 0.2s;
+  }
+
+  .qa-popup[data-state="open"] {
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    transition:
+      opacity 0.2s ease,
+      transform var(--qa-grow),
+      visibility 0s,
+      right var(--qa-grow),
+      bottom var(--qa-grow),
+      width var(--qa-grow),
+      height var(--qa-grow);
+  }
+
+  .qa-popup[data-expanded] {
+    --qa-margin-x: max(7vw, calc((100vw - 76rem) / 2));
+    --qa-margin-y: max(6dvh, 3rem);
+    right: var(--qa-margin-x);
+    bottom: var(--qa-margin-y);
+    width: calc(100vw - 2 * var(--qa-margin-x));
+    height: calc(100dvh - 2 * var(--qa-margin-y));
+  }
+
+  /* Expanded, the conversation keeps a readable line length in the middle of the card. */
+  .qa-popup[data-expanded] .qa-column {
+    max-width: 48rem;
+    margin-inline: auto;
+  }
+
+  .qa-shade {
+    @apply fixed inset-0 z-40 bg-black/25 supports-backdrop-filter:backdrop-blur-[2px];
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.25s ease,
+      visibility 0s linear 0.25s;
+  }
+
+  .qa-shade[data-state="open"] {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.25s ease;
+  }
+
+  /* Phones: a sheet that slides up from the bottom edge. */
+  @media (max-width: 40rem) {
+    .qa-popup,
+    .qa-popup[data-expanded] {
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      height: calc(100dvh - 2.5rem);
+      transform-origin: bottom center;
+      transform: translateY(100%);
+      opacity: 1;
+    }
+
+    .qa-popup[data-state="open"] {
+      transform: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qa-launcher,
+    .qa-popup,
+    .qa-popup[data-state="open"],
+    .qa-shade {
+      transition: none;
+    }
+  }
+}
