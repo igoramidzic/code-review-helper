@@ -369,3 +369,49 @@ Posting comments back to GitLab/GitHub, multi-user review, hosting, authenticati
 - Kind: risk
 - Detail: `crh generate` with the `command` provider (`claude -p`) on the sample repository wrote a walkthrough that passed `crh validate` on the first attempt (301 changed lines: 282 in 13 steps, 19 mechanical; about three minutes). Not run against a real model: the part-by-part path with its ordering pass, the re-prompt loop (the first answer was already complete), and generation through the `anthropic` and `openai-compatible` adapters. Those are covered by tests with a scripted provider only.
 - Files: src/core/generate.ts
+
+## [D25] decision | 2026-12-07T17:13Z | Warn when a step claims recorded intent and there is no journal
+
+- Chosen: `computeCoverage` adds a warning (`journal-provenance-without-journal`) for every step with provenance "journal" when the caller looked for `.review/journal.md` and found none. Passing no journal argument at all still means "not checked".
+- Alternatives: make it an error; leave it to the reviewer.
+- Why: found while writing this repository's own walkthrough. The journal checks were skipped entirely without a journal, so a walkthrough with no journal next to it could label every step "Recorded intent" and get a clean report. The label is the thing the reviewer relies on to tell the author's reason from a guess. It stays a warning like the other journal checks: coverage is what fails validation.
+- Files: src/shared/coverage.ts, tests/coverage.test.ts, README.md
+
+## [D26] decision | 2026-12-07T17:13Z | A walkthrough file may only name a diff file inside its own review folder
+
+- Chosen: when the change set is taken from `meta.source.patchFile` and that path resolves outside the review root, `crh` does not open it and says to pass `--patch <file>`. A path given on the command line is used as before. `crh prepare` adds `--patch "<file>"` to the validate command in the request when the diff is stored outside the folder.
+- Alternatives: keep resolving any path; refuse patches outside the folder altogether.
+- Why: found while writing this repository's own walkthrough. `walkthrough.json` arrives with the branch under review, so it is someone else's content (same reasoning as D7). Before this, it could make `crh view` read and parse any file the reviewer can read, and with a model provider configured, a question about a step would have sent the excerpt there. Refusing all outside patches would break a legitimate use, a diff kept in a downloads folder, so the user can still name one.
+- Files: src/core/session.ts, src/core/prepare.ts, tests/validate.test.ts, README.md
+
+## [M1] map | 2026-12-07T17:13Z | Capture: instructions that make any agent keep the journal, packaged per harness
+
+- Files: agent-instructions/review-journal.md, agent-instructions/generate-walkthrough.md, agent-instructions/answer-review-questions.md, agent-instructions/claude/CLAUDE.snippet.md, scripts/build-instructions.mjs, src/core/install.ts, src/shared/journal.ts, tests/instructions.test.ts, tests/journal.test.ts
+- Note: the files under agent-instructions/claude/skills, agent-instructions/antigravity and agent-instructions/agents-md are generated from the three sources.
+
+## [M2] map | 2026-12-07T17:13Z | The walkthrough format and the coverage validator (`crh validate`)
+
+- Files: src/shared/schema.ts, src/shared/coverage.ts, src/shared/diff.ts, src/core/validate.ts, src/core/session.ts, src/core/changeset.ts, src/core/git.ts, src/core/paths.ts, tests/schema.test.ts, tests/coverage.test.ts, tests/diff-parse.test.ts, tests/changeset.test.ts, tests/validate.test.ts, tests/paths.test.ts
+- Note: schema/walkthrough.schema.json is generated from src/shared/schema.ts.
+
+## [M3] map | 2026-12-07T17:13Z | Generate: harness mode (`crh prepare`) and direct mode (`crh generate`) from one guidance text
+
+- Files: src/core/prompt.ts, src/core/prepare.ts, src/core/generate.ts, src/shared/render.ts, tests/prepare.test.ts, tests/generate.test.ts
+
+## [M4] map | 2026-12-07T17:13Z | View: local server, viewer, progress, and the single-file export
+
+- Files: src/server/server.ts, src/core/highlight.ts, src/core/state.ts, src/core/export.ts, src/shared/types.ts, src/web/index.html, src/web/main.tsx, src/web/vite-env.d.ts, src/web/api.ts, src/web/App.tsx, src/web/segments.ts, src/web/styles.css, src/web/components/DiffView.tsx, src/web/components/Pages.tsx, src/web/components/Sidebar.tsx, src/web/components/HistoryPanel.tsx, src/web/components/Markdown.tsx, tests/server.test.ts, tests/export.test.ts, e2e/viewer.spec.ts, playwright.config.ts
+
+## [M5] map | 2026-12-07T17:13Z | Ask: Q&A through the file bridge or a configured provider, behind one adapter interface
+
+- Files: src/core/config.ts, src/core/qa.ts, src/core/qa-service.ts, src/providers/types.ts, src/providers/index.ts, src/providers/command.ts, src/providers/anthropic.ts, src/providers/openai-compatible.ts, src/web/components/QaDrawer.tsx, tests/config.test.ts, tests/providers.test.ts, tests/qa.test.ts
+
+## [M6] map | 2026-12-07T17:13Z | The `crh` command, packaging with no runtime dependencies, tooling and documentation
+
+- Files: bin/crh.js, src/cli/main.ts, src/cli/run.ts, package.json, tsconfig.json, vite.cli.config.ts, vite.web.config.ts, vitest.config.ts, eslint.config.js, .gitignore, README.md
+- Note: package-lock.json is the lockfile.
+
+## [M7] map | 2026-12-07T17:13Z | The sample change used as fixture and for end-to-end runs
+
+- Files: scripts/make-sample-repo.mjs, scripts/make-sample-repo.d.mts, fixtures/sample/.review/journal.md, fixtures/sample/.review/walkthrough.json, tests/helpers.ts
+- Note: fixtures/sample/base and fixtures/sample/head are the two file trees; fixtures/sample/changes.diff is generated from them.

@@ -93,7 +93,7 @@ Five minutes, nothing leaves the machine.
 - If their branch already has `.review/walkthrough.json`: check the branch out (or `git worktree add ../review their-branch`) and run `crh view`.
 - If it does not: check it out and do steps 3 to 5 yourself. Without a journal every step is marked "Inferred from code".
 - To compare other refs without checking out: `crh prepare --base origin/main --head origin/their-branch`.
-- If you cannot fetch the branch at all: open the merge request in GitLab, add `.diff` to its URL, save the page as a file, and run `crh prepare --patch mr-123.diff` in any folder. No git needed.
+- If you cannot fetch the branch at all: open the merge request in GitLab, add `.diff` to its URL, save the page as a file in an empty folder, and run `crh prepare --patch mr-123.diff` there. No git needed. Keep the diff file in that folder: a walkthrough may only name a diff inside its own folder, and for one stored elsewhere you have to pass `--patch <file>` to `crh validate` and `crh view` as well.
 
 ## Quick start: Claude on my personal machine
 
@@ -164,7 +164,7 @@ A walkthrough that silently skips code is worse than no walkthrough, so coverage
 - every added and every removed line of the diff must be inside a step's anchor or listed under `mechanical` with a reason;
 - every anchor must name a file in the diff and start and end on lines that appear in it;
 - files with no text changes (binary files, pure renames, mode changes) must be listed under `mechanical`;
-- a step that claims its reason comes from the journal without citing an entry, or cites an entry that is not in the journal, gets a warning.
+- a step that claims its reason comes from the journal without citing an entry, cites an entry that is not in the journal, or makes the claim when there is no journal at all, gets a warning.
 
 Whatever is still uncovered is shown in the viewer as its own **Uncovered changes** section, with the code. Nothing is hidden.
 
@@ -280,6 +280,7 @@ writes a single HTML file with the walkthrough, the diff and its highlighting in
 | The page does not load at all | A proxy setting may be capturing local addresses. Use the `127.0.0.1` URL as printed (not `localhost`) and exclude `127.0.0.1` from the proxy (`NO_PROXY=127.0.0.1`). Try `--port 8123` if a port range is blocked. |
 | "Could not find origin/main ..." | Pass `--base <ref>`, for example `--base origin/develop`. |
 | You cannot fetch the branch | Save the merge request's `.diff` and use `--patch`. This works in a folder that is not a git repository. |
+| "The walkthrough names a diff file outside this folder" | The walkthrough was made from a diff stored elsewhere. `crh` opens a file outside the review folder only when you name it: add `--patch <file>`, or move the diff into the folder and run `crh prepare --patch` again. |
 | "contains N separate commits" for a `.patch` file | That is `git format-patch` output. Use the `.diff` URL instead, which is one combined diff. |
 | An answer does not show up | The file must be `.review/answers/<id>.md` with the id of the question. On network drives file events can be missed; the viewer re-reads the folder every two seconds. |
 | The agent does not keep the journal | Check that the rule or skill files from `crh install` are in the repository the agent has open, then start a new agent session. |

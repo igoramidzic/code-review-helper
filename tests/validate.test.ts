@@ -132,6 +132,24 @@ describe('crh validate', () => {
     const result = await runValidate({ root, spec: { mode: 'patch', patchFile: other } });
     expect(result.ok).toBe(true);
   });
+
+  it('does not open a diff file outside the review folder on the word of the walkthrough file', async () => {
+    const root = copyFixture();
+    const outside = path.join(tempDir(), 'elsewhere.diff');
+    writeFileSync(outside, fixtureDiffText());
+    const file = path.join(root, '.review', 'walkthrough.json');
+    const wt = JSON.parse(readFileSync(file, 'utf8')) as { meta: { source: { patchFile: string } } };
+    for (const named of [outside, path.relative(root, outside)]) {
+      wt.meta.source.patchFile = named;
+      writeFileSync(file, JSON.stringify(wt));
+      const result = await runValidate({ root });
+      expect(result.ok).toBe(false);
+      expect(result.review.changeset).toBeNull();
+      expect(result.review.diffError).toMatch(/outside this folder.*--patch/);
+    }
+    // The same file is fine when the user names it.
+    expect((await runValidate({ root, spec: { mode: 'patch', patchFile: outside } })).ok).toBe(true);
+  });
 });
 
 describe('crh command line', () => {

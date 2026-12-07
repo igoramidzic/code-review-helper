@@ -10,7 +10,7 @@ import { EMPTY_STATE } from '../shared/types';
 import type { ChangeSet, SourceSpec } from './changeset';
 import { ChangeSetError, loadChangeSet, specFromMeta } from './changeset';
 import { GitError, differsOutsideReview, resolveSha } from './git';
-import { REVIEW_FILES, packageVersion, reviewDir } from './paths';
+import { REVIEW_FILES, packageVersion, relativePosix, reviewDir } from './paths';
 
 export interface LoadedReview {
   root: string;
@@ -64,7 +64,7 @@ export async function loadReview(opts: LoadOptions): Promise<LoadedReview> {
   let changeset: ChangeSet | null = null;
   let diffError: string | null = null;
   let stale: string | null = null;
-  const spec = opts.spec ?? (walkthrough ? safeSpec(walkthrough, (m) => (diffError = m)) : null);
+  const spec = opts.spec ?? (walkthrough ? safeSpec(walkthrough, opts.root, (m) => (diffError = m)) : null);
   if (spec) {
     try {
       changeset = await loadChangeSet(opts.root, spec);
@@ -78,9 +78,18 @@ export async function loadReview(opts: LoadOptions): Promise<LoadedReview> {
   return { root: opts.root, walkthroughPath, walkthrough, problems, changeset, diffError, journal: j?.journal ?? null, journalText: j?.text ?? null, stale };
 }
 
-function safeSpec(wt: Walkthrough, onError: (message: string) => void): SourceSpec | null {
+function safeSpec(wt: Walkthrough, root: string, onError: (message: string) => void): SourceSpec | null {
   try {
-    return specFromMeta(wt.meta);
+    const spec = specFromMeta(wt.meta);
+    // The walkthrough file comes with the branch under review. It may point at a diff
+    // inside the review folder, but only the user may point crh at a file elsewhere.
+    if (spec.mode === 'patch' && relativePosix(root, spec.patchFile) === null) {
+      onError(
+        `The walkthrough names a diff file outside this folder (${spec.patchFile}). crh opens such a file only when you name it yourself: add --patch <file> to the command.`,
+      );
+      return null;
+    }
+    return spec;
   } catch (err) {
     onError((err as Error).message);
     return null;

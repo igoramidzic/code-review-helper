@@ -30,6 +30,7 @@ export interface CoverageIssue {
     | 'path-normalised'
     | 'unknown-journal-ref'
     | 'journal-provenance-without-ref'
+    | 'journal-provenance-without-journal'
     | 'file-has-no-lines';
   message: string;
   /** JSON location, e.g. "steps[2].anchors[0]". */
@@ -253,6 +254,15 @@ export function computeCoverage(diff: ParsedDiff, wt: Walkthrough, journal?: Jou
           hint: 'Add the journal entry IDs, or set provenance to "inferred".',
         });
       }
+    } else if (journal === null && step.provenance === 'journal') {
+      // `null` means the caller looked and found no journal; `undefined` means it did not look.
+      issues.push({
+        severity: 'warning',
+        code: 'journal-provenance-without-journal',
+        where: `steps[${si}].provenance`,
+        message: `Step "${step.id}" claims provenance "journal", but there is no .review/journal.md to take the reason from.`,
+        hint: 'Set provenance to "inferred", or add the journal the walkthrough was written from.',
+      });
     }
   });
 

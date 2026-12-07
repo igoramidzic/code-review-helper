@@ -92,6 +92,17 @@ describe('computeCoverage', () => {
     const report = computeCoverage(fixtureDiff(), wt, journal);
     expect(report.issues.map((i) => i.code).sort()).toEqual(['context-only', 'duplicate-step-id', 'journal-provenance-without-ref', 'unknown-journal-ref']);
   });
+
+  it('warns when a step claims recorded intent and there is no journal at all', () => {
+    const wt = fixtureWalkthrough();
+    const claimed = wt.steps.filter((s) => s.provenance === 'journal').length;
+    expect(claimed).toBeGreaterThan(0);
+    const report = computeCoverage(fixtureDiff(), wt, null);
+    expect(report.ok).toBe(true);
+    expect(report.issues.filter((i) => i.code === 'journal-provenance-without-journal')).toHaveLength(claimed);
+    // Not passing a journal at all means "not checked", which stays silent.
+    expect(computeCoverage(fixtureDiff(), wt).issues).toEqual([]);
+  });
 });
 
 describe('coverage rule', () => {

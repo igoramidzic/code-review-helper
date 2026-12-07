@@ -135,18 +135,20 @@ Work in passes:
 4. **Validate** as described below. With a change this size, expect a few uncovered regions on the first run.`);
   }
 
+  // A diff file outside the review folder is only opened when it is named on the command line.
+  const patchArg = cs.mode === 'patch' && cs.patchFile && path.isAbsolute(cs.patchFile) ? ` --patch "${cs.patchFile}"` : '';
   out.push(`## When the file is written: validate
 
 Run this in the repository root:
 
 \`\`\`
-crh validate
+crh validate${patchArg}
 \`\`\`
 
 If \`crh\` is not on the PATH, this is the same command:
 
 \`\`\`
-node "${input.crhBin}" validate --repo "${cs.root}"
+node "${input.crhBin}" validate --repo "${cs.root}"${patchArg}
 \`\`\`
 
 It re-reads the real diff and lists every changed line that is in no step and not under \`mechanical\`, and every range that does not match the diff. Fix exactly what it reports and run it again, until it prints \`OK.\` If it reports range endpoints that are "not in the diff", \`crh validate --snap\` moves them onto the nearest diff line for you. You are done only when the command prints \`OK.\`; then tell the user that \`crh view\` opens the walkthrough.`);
