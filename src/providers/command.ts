@@ -12,6 +12,11 @@ export interface CommandOptions {
   timeoutSeconds: number;
   /** Working directory: the repository under review, so agent CLIs can open its files. */
   cwd: string;
+  /**
+   * Log each run to standard error and keep its prompt, output and error
+   * output in a temporary folder. Defaults to the CRH_DEBUG environment variable.
+   */
+  debug?: boolean;
 }
 
 /**
@@ -21,6 +26,8 @@ export interface CommandOptions {
  */
 export function commandProvider(opts: CommandOptions): Provider {
   const usesFile = opts.run.includes('{promptFile}');
+  const debug = opts.debug ?? Boolean(process.env.CRH_DEBUG);
+  const log = (line: string) => process.stderr.write(`[crh debug] ${line}\n`);
   return {
     name: 'command',
     label: `command (${opts.run.split(/\s+/)[0]})`,
@@ -28,11 +35,20 @@ export function commandProvider(opts: CommandOptions): Provider {
       const prompt = renderPlainPrompt(request);
       let tempDir: string | null = null;
       let commandLine = opts.run;
-      if (usesFile) {
+      if (usesFile || debug) {
         tempDir = await mkdtemp(path.join(os.tmpdir(), 'crh-prompt-'));
         const file = path.join(tempDir, 'prompt.md');
         await writeFile(file, prompt, { encoding: 'utf8', mode: 0o600 });
-        commandLine = opts.run.split('{promptFile}').join(file);
+        if (usesFile) commandLine = opts.run.split('{promptFile}').join(file);
+      }
+      const started = Date.now();
+      let stdoutChars = 0;
+      let fullStdout = '';
+      let fullStderr = '';
+      if (debug) {
+        log(`running: ${commandLine}`);
+        log(`cwd: ${opts.cwd}`);
+        log(`prompt: ${prompt.length} characters, ${usesFile ? 'in the file above' : 'on standard input'}; kept in ${tempDir}`);
       }
 
       // The command line comes from the user's own config (never from the repository), so a shell is fine.
@@ -47,6 +63,7 @@ export function commandProvider(opts: CommandOptions): Provider {
         wake = null;
       };
       const decoder = new StringDecoder('utf8');
+      let blank = true;
       const kill = (why: string) => {
         failure ??= new ProviderError(why);
         child.kill();
@@ -58,22 +75,40 @@ export function commandProvider(opts: CommandOptions): Provider {
       child.stdout.on('data', (chunk: Buffer) => {
         const text = decoder.write(chunk);
         if (text) queue.push(text);
+        stdoutChars += text.length;
+        if (text.trim()) blank = false;
+        if (debug) fullStdout += text;
         notify();
       });
       child.stderr.on('data', (chunk: Buffer) => {
         stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+        if (debug) fullStderr += chunk.toString('utf8');
       });
       child.on('error', (err) => {
         failure ??= new ProviderError(`Could not start the command: ${err.message}`);
         finished = true;
         notify();
       });
-      child.on('close', (code) => {
+      child.on('close', (code, signal) => {
         const rest = decoder.end();
         if (rest) queue.push(rest);
+        stdoutChars += rest.length;
+        if (rest.trim()) blank = false;
+        if (debug) fullStdout += rest;
+        const detail = stderr.trim().split('\n').slice(-6).join('\n');
         if (code !== 0 && !failure) {
-          const detail = stderr.trim().split('\n').slice(-6).join('\n');
           failure = new ProviderError(`The command exited with code ${code ?? 'unknown'}.${detail ? `\n${detail}` : ''}`);
+        } else if (!failure && blank) {
+          // Exit 0 with nothing on standard output: say so, with whatever the command printed as errors.
+          failure = new ProviderError(
+            `The command exited with code 0 but printed nothing on standard output.${detail ? `\nIts error output ends with:\n${detail}` : ' It printed no error output either.'}` +
+              (debug ? '' : '\nRun crh with CRH_DEBUG=1 to log the command and keep its prompt and output.'),
+          );
+        }
+        if (debug) {
+          log(`exit code ${code ?? 'none'}${signal ? `, signal ${signal}` : ''} after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+          log(`stdout: ${stdoutChars} characters; stderr: ${fullStderr.length} characters`);
+          if (fullStderr.trim()) log(`stderr ends with:\n${fullStderr.trim().split('\n').slice(-20).join('\n')}`);
         }
         finished = true;
         notify();
@@ -93,7 +128,11 @@ export function commandProvider(opts: CommandOptions): Provider {
         clearTimeout(timer);
         request.signal?.removeEventListener('abort', onAbort);
         if (!finished) child.kill();
-        if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+        if (debug && tempDir) {
+          await writeFile(path.join(tempDir, 'stdout.txt'), fullStdout, 'utf8').catch(() => undefined);
+          await writeFile(path.join(tempDir, 'stderr.txt'), fullStderr, 'utf8').catch(() => undefined);
+          log(`kept prompt.md, stdout.txt and stderr.txt in ${tempDir}`);
+        } else if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
       }
     },
   };

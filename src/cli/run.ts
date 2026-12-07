@@ -114,7 +114,9 @@ Never prints a key.
 
 Settings are read from ~/.config/code-review-helper/config.json (or the file named by CRH_CONFIG),
 then .review/config.json (provider name, model and limits only), then CRH_PROVIDER, CRH_MODEL,
-CRH_COMMAND, CRH_BASE_URL and CRH_API_KEY.`,
+CRH_COMMAND, CRH_BASE_URL and CRH_API_KEY.
+
+CRH_DEBUG=1 makes the command provider log each run and keep its prompt and output in a temp folder.`,
   schema: `crh schema [--write <file>]
 
 Prints the JSON Schema of walkthrough.json, or writes it to a file.`,

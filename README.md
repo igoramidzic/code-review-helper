@@ -225,13 +225,19 @@ About the `anthropic` provider: requests use adaptive thinking and opt in to Ant
 | --- | --- | --- |
 | Claude Code | `claude -p` | **Verified** on the machine this was built on: flag from `claude --help`, prompt read from standard input, used end to end through `crh view`. |
 | Gemini CLI | `gemini -p "Follow the instructions given on standard input."` | **Unverified.** From the Gemini CLI documentation (`-p/--prompt` is appended to piped standard input). Not run. |
-| Antigravity CLI | `agy -p "Read the file {promptFile} and do exactly what it says. Print only the answer."` | **Unverified.** `-p` (also `--print`, `--prompt`) is in Antigravity's CLI documentation; whether it reads standard input is not documented, hence the file. Not run, and a hang when run without a terminal has been reported. At work, prefer the default file bridge: it needs no CLI at all. |
+| Antigravity CLI | `agy -p "Read the file {promptFile} and do exactly what it says. Print only the answer."` | **Verified** with agy run without a terminal: a short prompt and a 20 KB question prompt both answered in 7 to 15 s. `agy -p` with the prompt on standard input exits 2 (it wants the prompt as an argument), hence the file. At work, the default file bridge needs no CLI at all. |
 | Ollama | `ollama run <model>` | **Unverified.** `ollama run <model>` reads a piped prompt according to its source code. Not run. Ollama also serves an OpenAI-compatible API, usable with the `openai-compatible` provider. |
 
 Check an example yourself before relying on it:
 
 ```bash
 echo "Reply with the word pong" | claude -p
+```
+
+If a command fails or answers with nothing ("The command exited with code 0 but printed nothing"), run crh with `CRH_DEBUG=1`. Each run then logs to the terminal what was run, in which folder, its exit code, how long it took and the end of its error output. Its prompt, standard output and error output are kept in a `crh-prompt-*` folder under the system temp folder, so you can run the same command on the same prompt yourself:
+
+```bash
+CRH_DEBUG=1 npx code-review-helper view
 ```
 
 ## The journal

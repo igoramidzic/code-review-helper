@@ -1,9 +1,9 @@
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { anthropicProvider } from '../src/providers/anthropic';
 import { commandProvider } from '../src/providers/command';
 import { openAiCompatibleProvider } from '../src/providers/openai-compatible';
@@ -54,6 +54,31 @@ describe('command provider', () => {
   it('reports a failing command with the end of its error output', async () => {
     const run = script(dir, 'fail.mjs', "console.error('not logged in');process.exit(3)");
     await expect(collect(commandProvider({ run, timeoutSeconds: 20, cwd: dir }))).rejects.toThrow(/exited with code 3\.\nnot logged in/);
+  });
+
+  it('reports a command that exits 0 without printing an answer, with its error output', async () => {
+    const run = script(dir, 'silent.mjs', "console.error('permission denied for read_file');process.stdout.write('\\n')");
+    await expect(collect(commandProvider({ run, timeoutSeconds: 20, cwd: dir, debug: false }))).rejects.toThrow(
+      /exited with code 0 but printed nothing on standard output\.\nIts error output ends with:\npermission denied for read_file\nRun crh with CRH_DEBUG=1/,
+    );
+  });
+
+  it('keeps the prompt and output in debug mode', async () => {
+    const before = new Set(readdirSync(os.tmpdir()).filter((n) => n.startsWith('crh-prompt-')));
+    const run = script(dir, 'debug.mjs', "console.error('a warning');process.stdout.write('answer')");
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(await collect(commandProvider({ run, timeoutSeconds: 20, cwd: dir, debug: true }))).toBe('answer');
+    } finally {
+      write.mockRestore();
+    }
+    const kept = readdirSync(os.tmpdir()).filter((n) => n.startsWith('crh-prompt-') && !before.has(n));
+    expect(kept).toHaveLength(1);
+    const folder = path.join(os.tmpdir(), kept[0]!);
+    expect(readFileSync(path.join(folder, 'prompt.md'), 'utf8')).toBe(renderPlainPrompt(request));
+    expect(readFileSync(path.join(folder, 'stdout.txt'), 'utf8')).toBe('answer');
+    expect(readFileSync(path.join(folder, 'stderr.txt'), 'utf8')).toBe('a warning\n');
+    rmSync(folder, { recursive: true, force: true });
   });
 
   it('stops a command that hangs', async () => {
