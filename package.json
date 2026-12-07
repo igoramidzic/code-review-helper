@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "description": "Guided, story-style walkthroughs of agent-written changes, reviewed from a local git clone.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igoramidzic/code-review-helper.git"
+  },
+  "homepage": "https://github.com/igoramidzic/code-review-helper#readme",
+  "bugs": {
+    "url": "https://github.com/igoramidzic/code-review-helper/issues"
+  },
+  "keywords": [
+    "code-review",
+    "walkthrough",
+    "diff",
+    "git",
+    "cli",
+    "ai",
+    "coding-agent"
+  ],
   "type": "module",
   "bin": {
     "crh": "bin/crh.js"

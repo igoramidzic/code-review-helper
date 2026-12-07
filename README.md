@@ -25,7 +25,15 @@ Three pieces, joined only by files in a `.review/` folder at the repository root
 You need Node.js 20 or newer. Git is needed for everything except reviewing a `.diff` file.
 
 ```bash
-git clone <where you keep it>/code-review-helper
+npm install -g code-review-helper
+```
+
+That puts `crh` on your PATH. The package has **no runtime dependencies** and no install scripts, so it installs the same way through an internal npm mirror. To try it without installing, run `npx code-review-helper --help`.
+
+### From a checkout
+
+```bash
+git clone https://github.com/igoramidzic/code-review-helper.git
 ```
 
 ```bash
@@ -46,7 +54,7 @@ npm link
 
 `npm ci` uses whatever registry your npm is configured for (an internal mirror works; all packages are mainstream, none is native). `npm link` puts `crh` on your PATH in your user profile. If you would rather not link, every command also works as `node <checkout>/bin/crh.js ...` or `npx <checkout> ...`.
 
-The built tool has **no runtime dependencies**. If a machine cannot run `npm ci`, build once somewhere else, run `npm pack`, copy the `.tgz` over and `npm install -g ./code-review-helper-0.1.0.tgz`, or just copy the folder with its `dist/` and call `node bin/crh.js`.
+If a machine can reach neither the registry nor a mirror, build once somewhere else, run `npm pack`, copy the `.tgz` over and `npm install -g ./code-review-helper-0.1.0.tgz`, or just copy the folder with its `dist/` and call `node bin/crh.js`.
 
 ## Quick start: Antigravity at work, no API key
 

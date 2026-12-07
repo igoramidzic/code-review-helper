@@ -69,8 +69,10 @@ describe('Q&A through the file bridge', () => {
     // A corrected answer replaces the first one.
     writeFileSync(path.join(root, '.review', 'answers', `${asked.id}.md`), 'Corrected answer.');
     await until(() => updates.find((m) => m.answer === 'Corrected answer.'));
-    const stored = JSON.parse(readFileSync(path.join(root, '.review', 'qa.json'), 'utf8')) as QaFile;
-    expect(stored.walkthroughs[KEY]).toMatchObject([{ id: asked.id, status: 'answered', answer: 'Corrected answer.' }]);
+    // The update is announced before the thread file is rewritten, so wait for the file as well.
+    const readStored = () => JSON.parse(readFileSync(path.join(root, '.review', 'qa.json'), 'utf8')) as QaFile;
+    await until(() => readStored().walkthroughs[KEY]?.[0]?.answer === 'Corrected answer.');
+    expect(readStored().walkthroughs[KEY]).toMatchObject([{ id: asked.id, status: 'answered', answer: 'Corrected answer.' }]);
   });
 
   it('answers written while no viewer was running are found at the next start, and later questions carry the thread', async () => {
