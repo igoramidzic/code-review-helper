@@ -1,0 +1,53 @@
+{
+  "name": "code-review-helper",
+  "version": "0.1.0",
+  "description": "Guided, story-style walkthroughs of agent-written changes, reviewed from a local git clone.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "crh": "bin/crh.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "schema",
+    "agent-instructions",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build:cli && npm run build:web && npm run build:schema",
+    "build:web": "vite build --config vite.web.config.ts",
+    "build:cli": "vite build --config vite.cli.config.ts",
+    "build:instructions": "node scripts/build-instructions.mjs",
+    "build:schema": "node bin/crh.js schema --write schema/walkthrough.schema.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}

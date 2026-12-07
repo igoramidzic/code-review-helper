@@ -1,0 +1,15 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+*.tgz
+.DS_Store
+
+# Per-reviewer state and scratch files (this repository's own dogfood review and the fixture).
+**/.review/state.json
+**/.review/qa.json
+**/.review/questions/
+**/.review/answers/
+**/.review/generate-request.md
+**/.review/generate-parts/
+**/.review/walkthrough.schema.json

@@ -1,0 +1,43 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { StateFile, WalkthroughState } from '../shared/types';
+import { EMPTY_STATE } from '../shared/types';
+import { REVIEW_FILES, reviewDir } from './paths';
+
+/** Read a JSON file, returning `fallback` when it is missing or unreadable. */
+export async function readJson<T>(file: string, fallback: T): Promise<T> {
+  try {
+    return JSON.parse(await readFile(file, 'utf8')) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Write via a temp file and rename, so a crash never leaves a half-written file. */
+export async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  await rename(tmp, file);
+}
+
+function stateFile(root: string): string {
+  return path.join(reviewDir(root), REVIEW_FILES.state);
+}
+
+export async function loadState(root: string, headSha: string): Promise<WalkthroughState> {
+  const file = await readJson<StateFile>(stateFile(root), { version: 1, walkthroughs: {} });
+  const found = file.walkthroughs?.[headSha];
+  return found ? { current: found.current ?? null, steps: found.steps ?? {}, updatedAt: found.updatedAt ?? null } : { ...EMPTY_STATE };
+}
+
+export async function saveState(root: string, headSha: string, state: WalkthroughState): Promise<WalkthroughState> {
+  const file = await readJson<StateFile>(stateFile(root), { version: 1, walkthroughs: {} });
+  const clean: WalkthroughState = { current: state.current, steps: {}, updatedAt: new Date().toISOString() };
+  for (const [id, status] of Object.entries(state.steps ?? {})) {
+    if (status === 'understood' || status === 'skipped') clean.steps[id] = status;
+  }
+  const next: StateFile = { version: 1, walkthroughs: { ...(file.walkthroughs ?? {}), [headSha]: clean } };
+  await writeJsonAtomic(stateFile(root), next);
+  return clean;
+}
