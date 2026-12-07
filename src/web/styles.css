@@ -416,6 +416,24 @@
     animation: none;
   }
 
+  /* The questions launcher and chat float over the page: as layers of their own they stay put and on top while it slides. */
+  .qa-launcher {
+    view-transition-name: qa-launcher;
+  }
+
+  .qa-popup {
+    view-transition-name: qa-popup;
+  }
+
+  ::view-transition-group(qa-launcher),
+  ::view-transition-group(qa-popup),
+  ::view-transition-old(qa-launcher),
+  ::view-transition-new(qa-launcher),
+  ::view-transition-old(qa-popup),
+  ::view-transition-new(qa-popup) {
+    animation: none;
+  }
+
   :root[data-nav="forward"]::view-transition-old(page) {
     animation-name: page-out-up;
   }
