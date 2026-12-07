@@ -196,7 +196,9 @@ export function describeConfig(c: ResolvedConfig, env: NodeJS.ProcessEnv = proce
       break;
     case 'command':
       out.push(`Command:  ${c.command.run ?? '(not set: add {"command": {"run": "..."}} to the user config, or set CRH_COMMAND)'}`);
-      out.push(`Prompt:   ${c.command.run?.includes('{promptFile}') ? 'written to a temporary file whose path replaces {promptFile}' : 'sent on standard input'}`);
+      out.push(
+        `Prompt:   ${c.command.run?.includes('{promptFile}') ? 'written to a temporary file whose path replaces {promptFile}' : c.command.run?.includes('CRH_PROMPT') ? 'passed in the CRH_PROMPT environment variable' : 'sent on standard input'}`,
+      );
       out.push(`Timeout:  ${c.command.timeoutSeconds} s`);
       break;
     case 'anthropic':

@@ -1,6 +1,6 @@
 {
   "name": "code-review-helper",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Guided, story-style walkthroughs of agent-written changes, reviewed from a local git clone.",
   "license": "MIT",
   "repository": {

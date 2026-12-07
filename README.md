@@ -185,7 +185,7 @@ The provider decides who answers questions in the viewer and who writes the walk
 | Provider | Needs | Notes |
 | --- | --- | --- |
 | `file-bridge` (default) | nothing | Questions and the generation request are files; your agent answers. No network. |
-| `command` | a command line of yours | The prompt goes to the command's standard input, or into a temporary file whose path replaces `{promptFile}`. The answer is whatever the command prints. Runs in the repository root. |
+| `command` | a command line of yours | The prompt goes to the command's standard input; into a temporary file whose path replaces `{promptFile}`; or, when the command mentions `CRH_PROMPT`, into that environment variable (use it as `"$CRH_PROMPT"`, in double quotes). The answer is whatever the command prints. Runs in the repository root. |
 | `anthropic` | `ant auth login` or `ANTHROPIC_API_KEY` | Official SDK, streamed. Default model `claude-opus-5-5`. |
 | `openai-compatible` | a base URL and a model | Any endpoint that speaks chat completions: a company gateway, Ollama, LM Studio, vLLM. Plain HTTPS, no SDK. |
 
@@ -225,7 +225,7 @@ About the `anthropic` provider: requests use adaptive thinking and opt in to Ant
 | --- | --- | --- |
 | Claude Code | `claude -p` | **Verified** on the machine this was built on: flag from `claude --help`, prompt read from standard input, used end to end through `crh view`. |
 | Gemini CLI | `gemini -p "Follow the instructions given on standard input."` | **Unverified.** From the Gemini CLI documentation (`-p/--prompt` is appended to piped standard input). Not run. |
-| Antigravity CLI | `agy -p "Read the file {promptFile} and do exactly what it says. Print only the answer."` | **Verified** with agy run without a terminal: a short prompt and a 20 KB question prompt both answered in 7 to 15 s. `agy -p` with the prompt on standard input exits 2 (it wants the prompt as an argument), hence the file. At work, the default file bridge needs no CLI at all. |
+| Antigravity CLI | `agy -p "$CRH_PROMPT"` | **Verified**, run without a terminal. `agy -p` won't read the prompt from standard input (it exits 2). Don't point it at a `{promptFile}` either: headless agy refuses its `read_file` tool unless the folder is trusted, then exits 0 having printed nothing. `"$CRH_PROMPT"` hands it the prompt as an argument, so it needs no tool. Before 0.2.2, `agy -p "$(cat {promptFile})"` does the same: the shell reads the file, not agy. Very long prompts may hit the system's argument size limit (about 1 MB on macOS, 128 KB per argument on Linux). At work, the default file bridge needs no CLI at all. |
 | Ollama | `ollama run <model>` | **Unverified.** `ollama run <model>` reads a piped prompt according to its source code. Not run. Ollama also serves an OpenAI-compatible API, usable with the `openai-compatible` provider. |
 
 Check an example yourself before relying on it:

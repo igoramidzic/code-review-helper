@@ -45,6 +45,12 @@ describe('command provider', () => {
     expect(readdirSync(os.tmpdir()).filter((n) => n.startsWith('crh-prompt-')).length).toBe(before);
   });
 
+  it('passes the prompt in CRH_PROMPT when the command mentions it, quotes and all', async () => {
+    const tricky = { ...request, system: `It's "quoted" with \`ticks\` and $(echo nope) and $HOME.` };
+    const run = `${script(dir, 'env.mjs', "process.stdout.write('ARG:'+process.argv[2])")} "$CRH_PROMPT"`;
+    expect(await collect(commandProvider({ run, timeoutSeconds: 20, cwd: dir }), tricky)).toBe(`ARG:${renderPlainPrompt(tricky)}`);
+  });
+
   it('runs in the repository and tolerates a command that never reads its input', async () => {
     const run = script(dir, 'cwd.mjs', 'process.stdout.write(process.cwd())');
     const big = { ...request, messages: [{ role: 'user' as const, content: 'x'.repeat(400_000) }] };

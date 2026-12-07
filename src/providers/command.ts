@@ -21,11 +21,14 @@ export interface CommandOptions {
 
 /**
  * Runs a command the user configured and streams its standard output. The
- * prompt goes to standard input, or, when the command contains `{promptFile}`,
- * into a temporary file whose path replaces that placeholder.
+ * prompt goes to standard input; when the command contains `{promptFile}`, into a
+ * temporary file whose path replaces that placeholder; and when it mentions
+ * CRH_PROMPT, into that environment variable, for CLIs that take the prompt as
+ * an argument but may not open files, such as `agy -p "$CRH_PROMPT"`.
  */
 export function commandProvider(opts: CommandOptions): Provider {
   const usesFile = opts.run.includes('{promptFile}');
+  const usesEnv = opts.run.includes('CRH_PROMPT');
   const debug = opts.debug ?? Boolean(process.env.CRH_DEBUG);
   const log = (line: string) => process.stderr.write(`[crh debug] ${line}\n`);
   return {
@@ -48,11 +51,13 @@ export function commandProvider(opts: CommandOptions): Provider {
       if (debug) {
         log(`running: ${commandLine}`);
         log(`cwd: ${opts.cwd}`);
-        log(`prompt: ${prompt.length} characters, ${usesFile ? 'in the file above' : 'on standard input'}; kept in ${tempDir}`);
+        log(`prompt: ${prompt.length} characters, ${usesFile ? 'in the file above' : usesEnv ? 'in CRH_PROMPT' : 'on standard input'}; kept in ${tempDir}`);
       }
 
       // The command line comes from the user's own config (never from the repository), so a shell is fine.
-      const child = spawn(commandLine, { shell: true, cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      // The shell expands "$CRH_PROMPT" as one argument without reading quotes or $(...) inside it.
+      const env = usesEnv ? { ...process.env, CRH_PROMPT: prompt } : process.env;
+      const child = spawn(commandLine, { shell: true, cwd: opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       const queue: string[] = [];
       let finished = false;
       let failure: Error | null = null;
@@ -115,7 +120,7 @@ export function commandProvider(opts: CommandOptions): Provider {
       });
       // A command that ignores standard input closes the pipe early; that is not an error.
       child.stdin.on('error', () => undefined);
-      child.stdin.end(usesFile ? '' : prompt);
+      child.stdin.end(usesFile || usesEnv ? '' : prompt);
 
       try {
         for (;;) {
