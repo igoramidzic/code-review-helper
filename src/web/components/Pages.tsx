@@ -95,12 +95,15 @@ function CodeFor({ session, ranges, version }: { session: SessionData; ranges: R
 
 export function StepPage({ session, step, index, total, journalEntries, onOpenEntry, version }: { session: SessionData; step: Step; index: number; total: number; journalEntries: Map<string, JournalEntry>; onOpenEntry: (id: string) => void; version: number }) {
   return (
-    <Page wide data-testid="step-page">
-      <PageHead eyebrow={`Step ${index + 1} of ${total}${step.chapter ? ` · ${step.chapter}` : ''}`} testId="step-title">
-        {step.title}
-      </PageHead>
-      <div className="grid items-start gap-6 min-[1100px]:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)]">
-        <div className="min-[1100px]:sticky min-[1100px]:top-0 [&>section:first-child>h2]:mt-4">
+    // Side by side, the explanation and the code each scroll on their own; stacked, the page scrolls as one.
+    <article className="pb-16 min-[1100px]:flex min-[1100px]:h-full min-[1100px]:flex-col min-[1100px]:pb-0" data-testid="step-page">
+      <div className="shrink-0 px-6 pt-6 min-[1100px]:border-b min-[1100px]:pb-4">
+        <PageHead eyebrow={`Step ${index + 1} of ${total}${step.chapter ? ` · ${step.chapter}` : ''}`} testId="step-title">
+          {step.title}
+        </PageHead>
+      </div>
+      <div className="grid min-[1100px]:min-h-0 min-[1100px]:flex-1 min-[1100px]:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)]">
+        <div className="min-w-0 px-6 [&>section:first-child>h2]:mt-4 min-[1100px]:overflow-y-auto min-[1100px]:overscroll-contain min-[1100px]:pb-16" data-testid="step-narrative">
           <section>
             <SectionTitle>
               Why <ProvenanceBadge provenance={step.provenance} />
@@ -110,9 +113,9 @@ export function StepPage({ session, step, index, total, journalEntries, onOpenEn
               <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 Journal:
                 {step.journalRefs.map((ref) => (
-                  <Button key={ref} variant="outline" size="xs" className="h-auto min-h-6 py-0.5 whitespace-normal" onClick={() => onOpenEntry(ref)} title={journalEntries.get(ref)?.title ?? 'Open in Request & history'}>
-                    <span className="font-mono">{ref}</span>
-                    {journalEntries.get(ref)?.title ? <span className="text-muted-foreground">{journalEntries.get(ref)!.title}</span> : null}
+                  <Button key={ref} variant="outline" size="xs" className="h-auto min-h-6 max-w-full min-w-0 shrink items-start justify-start py-0.5 text-left whitespace-normal" onClick={() => onOpenEntry(ref)} title={journalEntries.get(ref)?.title ?? 'Open in Request & history'}>
+                    <span className="shrink-0 font-mono">{ref}</span>
+                    {journalEntries.get(ref)?.title ? <span className="min-w-0 break-words text-muted-foreground">{journalEntries.get(ref)!.title}</span> : null}
                   </Button>
                 ))}
               </p>
@@ -150,11 +153,11 @@ export function StepPage({ session, step, index, total, journalEntries, onOpenEn
             </section>
           ) : null}
         </div>
-        <div className="min-w-0 pt-4">
+        <div className="min-w-0 px-6 pt-4 min-[1100px]:overflow-y-auto min-[1100px]:overscroll-contain min-[1100px]:border-l min-[1100px]:pb-16" data-testid="step-code">
           <CodeFor session={session} ranges={step.anchors} version={version} />
         </div>
       </div>
-    </Page>
+    </article>
   );
 }
 

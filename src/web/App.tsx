@@ -1,4 +1,4 @@
-import { ArrowBendUpRightIcon, ArrowLeftIcon, ArrowRightIcon, ChatCircleIcon, CheckIcon, ClockCounterClockwiseIcon, KeyboardIcon, MoonIcon, SidebarSimpleIcon, SunIcon, WarningIcon } from '@phosphor-icons/react';
+import { ArrowBendUpRightIcon, ArrowCounterClockwiseIcon, ArrowLeftIcon, ArrowRightIcon, ChatCircleIcon, CheckIcon, ClockCounterClockwiseIcon, KeyboardIcon, MoonIcon, SidebarSimpleIcon, SunIcon, WarningIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JournalEntry } from '../shared/journal';
 import type { QaMessage, SessionData, StepStatus, WalkthroughState } from '../shared/types';
@@ -31,8 +31,8 @@ function initialTheme(): Theme {
 const KEYS: Array<[string, string]> = [
   ['j  or  →', 'Next'],
   ['k  or  ←', 'Back'],
-  ['u', 'Mark understood and go on'],
-  ['s', 'Skip this step for now'],
+  ['u', 'Mark understood and go on (again to undo)'],
+  ['s', 'Skip this step for now (again to undo)'],
   ['?', 'Ask a question about this step'],
   ['o', 'Show or hide the outline'],
   ['h', 'Request & history'],
@@ -159,22 +159,23 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
     },
     [pages, index, go],
   );
+  // Marking a step moves on; marking it the same way again undoes the mark and stays.
   const mark = useCallback(
     (status: StepStatus) => {
       if (!step) return;
+      if (progress.steps[step.id] === status) {
+        setProgress((p) => {
+          const steps = { ...p.steps };
+          delete steps[step.id];
+          return { ...p, steps };
+        });
+        return;
+      }
       setProgress((p) => ({ ...p, steps: { ...p.steps, [step.id]: status } }));
       move(1);
     },
-    [step, move],
+    [step, move, progress.steps],
   );
-  const clearMark = useCallback(() => {
-    if (!step) return;
-    setProgress((p) => {
-      const steps = { ...p.steps };
-      delete steps[step.id];
-      return { ...p, steps };
-    });
-  }, [step]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -324,19 +325,33 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
           <span className="mr-auto ml-2 flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
             {index + 1} / {pages.length}
             {status ? (
-              <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={clearMark} title="Clear this mark">
-                {status === 'understood' ? <CheckIcon data-icon="inline-start" /> : <ArrowBendUpRightIcon data-icon="inline-start" />}
-                {status} (undo)
-              </Button>
+              <Badge variant="outline" className={cn(status === 'understood' ? 'border-positive/40 text-positive' : 'text-muted-foreground')} data-testid="nav-status">
+                {status === 'understood' ? <CheckIcon /> : <ArrowBendUpRightIcon />}
+                {status}
+              </Badge>
             ) : null}
           </span>
-          <Button variant="outline" onClick={() => mark('skipped')} disabled={!step} data-testid="nav-skip" title="Come back to this later">
-            Skip <Kbd>s</Kbd>
-          </Button>
-          <Button onClick={() => mark('understood')} disabled={!step} data-testid="nav-understood">
-            <CheckIcon data-icon="inline-start" />
-            Understood <Kbd className="bg-primary-foreground/15 text-primary-foreground">u</Kbd>
-          </Button>
+          {status === 'skipped' ? (
+            <Button variant="outline" onClick={() => mark('skipped')} data-testid="nav-skip" title="Clear the skip mark">
+              <ArrowCounterClockwiseIcon data-icon="inline-start" />
+              Undo skip <Kbd>s</Kbd>
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => mark('skipped')} disabled={!step} data-testid="nav-skip" title="Come back to this later">
+              Skip <Kbd>s</Kbd>
+            </Button>
+          )}
+          {status === 'understood' ? (
+            <Button variant="outline" onClick={() => mark('understood')} data-testid="nav-understood" title="Mark this step as not understood yet">
+              <ArrowCounterClockwiseIcon data-icon="inline-start" />
+              Undo understood <Kbd>u</Kbd>
+            </Button>
+          ) : (
+            <Button onClick={() => mark('understood')} disabled={!step} data-testid="nav-understood">
+              <CheckIcon data-icon="inline-start" />
+              Understood <Kbd className="bg-primary-foreground/15 text-primary-foreground">u</Kbd>
+            </Button>
+          )}
           <Button variant="outline" onClick={() => move(1)} disabled={index === pages.length - 1} data-testid="nav-next">
             Next <Kbd>j</Kbd>
             <ArrowRightIcon data-icon="inline-end" />

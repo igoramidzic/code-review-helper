@@ -98,6 +98,14 @@ test('walk through the fixture with the keyboard', async ({ page }) => {
   await page.getByTestId('outline-uncovered').click();
   await expect(page.getByTestId('coverage-ok')).toContainText('Nothing is hidden');
 
+  // Marking an understood step again undoes it and stays on the step.
+  await page.getByTestId('outline-webhook-handler').click();
+  await expect(page.getByTestId('nav-understood')).toContainText('Undo understood');
+  await page.keyboard.press('u');
+  await expect(page.getByTestId('step-title')).toContainText('The webhook endpoint');
+  await expect(page.getByTestId('progress-text')).toHaveText('0/11 understood · 1 skipped');
+  await expect(page.getByTestId('nav-understood')).not.toContainText('Undo');
+
   expect(errors).toEqual([]);
 });
 
