@@ -15,7 +15,8 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": { "@/*": ["./src/web/*"] }
   },
   "include": ["src", "tests", "e2e", "*.ts"]
 }

@@ -1,3 +1,4 @@
+import { ArrowBendUpRightIcon, ArrowLeftIcon, ArrowRightIcon, ChatCircleIcon, CheckIcon, ClockCounterClockwiseIcon, KeyboardIcon, MoonIcon, SidebarSimpleIcon, SunIcon, WarningIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JournalEntry } from '../shared/journal';
 import type { QaMessage, SessionData, StepStatus, WalkthroughState } from '../shared/types';
@@ -7,6 +8,13 @@ import { MechanicalPage, OverviewPage, ProblemScreen, StepPage, UncoveredPage } 
 import { QaDrawer } from './components/QaDrawer';
 import type { Page } from './components/Sidebar';
 import { Sidebar } from './components/Sidebar';
+import { Notice } from './components/Notice';
+import { Badge } from './components/ui/badge';
+import { Button } from './components/ui/button';
+import { Kbd, KbdGroup } from './components/ui/kbd';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from './components/ui/sheet';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { cn } from './lib/utils';
 
 type Theme = 'light' | 'dark';
 
@@ -68,16 +76,16 @@ export function App() {
 
   if (error) {
     return (
-      <main className="problem">
-        <h1>Cannot reach the review server</h1>
-        <p>{error}</p>
-        <p>
+      <main className="mx-auto max-w-2xl px-6 py-[8vh]">
+        <h1 className="mb-3 text-xl font-semibold tracking-tight">Cannot reach the review server</h1>
+        <Notice tone="error">{error}</Notice>
+        <p className="mt-3">
           Start it again with <code>crh view</code> and open the exact URL it prints (it contains a one-time token).
         </p>
       </main>
     );
   }
-  if (!session) return <main className="problem">Loading…</main>;
+  if (!session) return <main className="mx-auto max-w-2xl px-6 py-[8vh] text-muted-foreground">Loading…</main>;
   if (!session.walkthrough) return <ProblemScreen session={session} />;
   return <Review key={session.walkthrough.meta.head.sha} session={session} setSession={setSession} version={version} />;
 }
@@ -101,7 +109,7 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
   const main = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
       localStorage.setItem('crh-theme', theme);
     } catch {
@@ -233,118 +241,139 @@ function Review({ session, setSession, version }: { session: SessionData; setSes
   const status = step ? progress.steps[step.id] : undefined;
 
   return (
-    <div className={`app ${outline ? 'with-outline' : ''}`}>
-      <header className="topbar">
-        <button type="button" className="ghost" onClick={() => setOutline((v) => !v)} aria-pressed={outline} title="Show or hide the outline (o)" data-testid="toggle-outline">
-          ☰ Outline <kbd>o</kbd>
-        </button>
-        <div className="title">
-          <strong>{wt.meta.title ?? session.repoName}</strong>
-          {session.readOnly ? <span className="pill">read-only export</span> : null}
-        </div>
-        <div className="progress" title={`${understood} understood, ${skipped} skipped, ${total - understood - skipped} to go`} data-testid="progress">
-          <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={understood}>
-            <span className="bar-done" style={{ width: `${(understood / total) * 100}%` }} />
-            <span className="bar-skip" style={{ width: `${(skipped / total) * 100}%` }} />
+    <TooltipProvider>
+      <div className="grid h-full grid-rows-[auto_1fr_auto]">
+        <header className="z-20 flex h-12 shrink-0 items-center gap-1 border-b bg-background/90 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/75 sm:gap-2">
+          <Button variant="ghost" size="sm" onClick={() => setOutline((v) => !v)} aria-pressed={outline} title="Show or hide the outline (o)" data-testid="toggle-outline" className={cn(outline ? 'text-foreground' : 'text-muted-foreground')}>
+            <SidebarSimpleIcon data-icon="inline-start" />
+            <span className="sr-only xl:not-sr-only">Outline</span> <Kbd className="hidden xl:inline-flex">o</Kbd>
+          </Button>
+          <div className="mr-auto flex min-w-0 items-center gap-2 pl-1">
+            <strong className="truncate text-sm font-semibold tracking-tight">{wt.meta.title ?? session.repoName}</strong>
+            {session.readOnly ? <Badge variant="outline">read-only export</Badge> : null}
           </div>
-          <span className="progress-text" data-testid="progress-text">
-            {understood}/{total} understood{skipped ? ` · ${skipped} skipped` : ''}
-          </span>
-        </div>
-        {uncovered > 0 ? (
-          <button type="button" className="pill pill-bad" onClick={() => go('uncovered')} data-testid="uncovered-alert">
-            ⚠ {uncovered} uncovered
-          </button>
-        ) : null}
-        <button type="button" className="ghost" onClick={() => setPanel(panel === 'history' ? 'none' : 'history')} data-testid="open-history">
-          Request &amp; history <kbd>h</kbd>
-        </button>
-        {!isExport ? (
-          <button type="button" className="ghost" onClick={() => setPanel(panel === 'qa' ? 'none' : 'qa')} data-testid="open-qa">
-            Ask <kbd>?</kbd>
-          </button>
-        ) : null}
-        <button type="button" className="ghost" onClick={() => setPanel(panel === 'keys' ? 'none' : 'keys')} data-testid="open-keys">
-          Keys
-        </button>
-        <button type="button" className="ghost" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Switch between light and dark">
-          {theme === 'dark' ? '☀' : '☾'}
-        </button>
-      </header>
-
-      {outline ? <Sidebar session={session} pages={pages} current={page.id} progress={progress} questionCounts={questionCounts} onSelect={go} /> : null}
-
-      <div className="main" ref={main}>
-        {page.kind === 'overview' ? <OverviewPage session={session} onOpenHistory={() => setPanel('history')} /> : null}
-        {step ? (
-          <StepPage
-            key={step.id}
-            session={session}
-            step={step}
-            index={wt.steps.indexOf(step)}
-            total={total}
-            journalEntries={journalEntries}
-            version={version}
-            onOpenEntry={(id) => {
-              setHighlight(id);
-              setPanel('history');
-            }}
-          />
-        ) : null}
-        {page.kind === 'mechanical' ? <MechanicalPage session={session} version={version} /> : null}
-        {page.kind === 'uncovered' ? <UncoveredPage session={session} version={version} /> : null}
-      </div>
-
-      <footer className="navbar">
-        <button type="button" onClick={() => move(-1)} disabled={index === 0} data-testid="nav-back">
-          ← Back <kbd>k</kbd>
-        </button>
-        <span className="nav-pos">
-          {index + 1} / {pages.length}
-          {status ? (
-            <button type="button" className="link" onClick={clearMark} title="Clear this mark">
-              {status === 'understood' ? '✓ understood' : '⤼ skipped'} (undo)
-            </button>
+          <div className="hidden items-center gap-2 md:flex" title={`${understood} understood, ${skipped} skipped, ${total - understood - skipped} to go`} data-testid="progress">
+            <div className="flex h-1.5 w-36 overflow-hidden bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={understood}>
+              <span className="bg-positive transition-all" style={{ width: `${(understood / total) * 100}%` }} />
+              <span className="bg-muted-foreground/40 transition-all" style={{ width: `${(skipped / total) * 100}%` }} />
+            </div>
+            <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums" data-testid="progress-text">
+              {understood}/{total} understood{skipped ? ` · ${skipped} skipped` : ''}
+            </span>
+          </div>
+          {uncovered > 0 ? (
+            <Button variant="destructive" size="sm" onClick={() => go('uncovered')} data-testid="uncovered-alert">
+              <WarningIcon data-icon="inline-start" />
+              {uncovered} uncovered
+            </Button>
           ) : null}
-        </span>
-        <button type="button" onClick={() => mark('skipped')} disabled={!step} data-testid="nav-skip" title="Come back to this later">
-          Skip <kbd>s</kbd>
-        </button>
-        <button type="button" className="primary" onClick={() => mark('understood')} disabled={!step} data-testid="nav-understood">
-          ✓ Understood <kbd>u</kbd>
-        </button>
-        <button type="button" onClick={() => move(1)} disabled={index === pages.length - 1} data-testid="nav-next">
-          Next → <kbd>j</kbd>
-        </button>
-      </footer>
+          <Button variant="ghost" size="sm" onClick={() => setPanel(panel === 'history' ? 'none' : 'history')} data-testid="open-history">
+            <ClockCounterClockwiseIcon data-icon="inline-start" />
+            <span className="sr-only xl:not-sr-only">Request &amp; history</span> <Kbd className="hidden xl:inline-flex">h</Kbd>
+          </Button>
+          {!isExport ? (
+            <Button variant="ghost" size="sm" onClick={() => setPanel(panel === 'qa' ? 'none' : 'qa')} data-testid="open-qa">
+              <ChatCircleIcon data-icon="inline-start" />
+              <span className="sr-only xl:not-sr-only">Ask</span> <Kbd className="hidden xl:inline-flex">?</Kbd>
+            </Button>
+          ) : null}
+          <Button variant="ghost" size="sm" onClick={() => setPanel(panel === 'keys' ? 'none' : 'keys')} data-testid="open-keys">
+            <KeyboardIcon data-icon="inline-start" />
+            <span className="sr-only xl:not-sr-only">Keys</span>
+          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch between light and dark">
+                {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</TooltipContent>
+          </Tooltip>
+        </header>
 
-      {panel === 'history' ? <HistoryPanel session={session} highlight={highlight} onClose={() => setPanel('none')} /> : null}
-      {panel === 'qa' && !isExport ? <QaDrawer session={session} step={step} messages={step ? session.qa.messages.filter((m) => m.stepId === step.id) : []} onAsk={ask} onClose={() => setPanel('none')} /> : null}
-      {panel === 'keys' ? (
-        <aside className="drawer" role="dialog" aria-label="Keyboard shortcuts" data-testid="keys-panel">
-          <header className="drawer-head">
-            <h2>Keyboard shortcuts</h2>
-            <button type="button" onClick={() => setPanel('none')}>
-              Close (Esc)
-            </button>
-          </header>
-          <div className="drawer-body">
-            <table className="keys">
-              <tbody>
-                {KEYS.filter(([k]) => !(isExport && k === '?')).map(([k, label]) => (
-                  <tr key={k}>
-                    <td>
-                      <kbd>{k}</kbd>
-                    </td>
-                    <td>{label}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="muted small">Progress is saved in {isExport ? 'this browser' : '.review/state.json'} and restored when you come back.</p>
+        <div className="flex min-h-0">
+          {outline ? <Sidebar session={session} pages={pages} current={page.id} progress={progress} questionCounts={questionCounts} onSelect={go} /> : null}
+
+          <div className="min-w-0 flex-1 overflow-y-auto" ref={main}>
+            {page.kind === 'overview' ? <OverviewPage session={session} onOpenHistory={() => setPanel('history')} /> : null}
+            {step ? (
+              <StepPage
+                key={step.id}
+                session={session}
+                step={step}
+                index={wt.steps.indexOf(step)}
+                total={total}
+                journalEntries={journalEntries}
+                version={version}
+                onOpenEntry={(id) => {
+                  setHighlight(id);
+                  setPanel('history');
+                }}
+              />
+            ) : null}
+            {page.kind === 'mechanical' ? <MechanicalPage session={session} version={version} /> : null}
+            {page.kind === 'uncovered' ? <UncoveredPage session={session} version={version} /> : null}
           </div>
-        </aside>
-      ) : null}
-    </div>
+        </div>
+
+        <footer className="flex items-center gap-2 border-t bg-background px-4 py-2">
+          <Button variant="outline" onClick={() => move(-1)} disabled={index === 0} data-testid="nav-back">
+            <ArrowLeftIcon data-icon="inline-start" />
+            Back <Kbd>k</Kbd>
+          </Button>
+          <span className="mr-auto ml-2 flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+            {index + 1} / {pages.length}
+            {status ? (
+              <Button variant="link" size="xs" className="px-0 text-muted-foreground" onClick={clearMark} title="Clear this mark">
+                {status === 'understood' ? <CheckIcon data-icon="inline-start" /> : <ArrowBendUpRightIcon data-icon="inline-start" />}
+                {status} (undo)
+              </Button>
+            ) : null}
+          </span>
+          <Button variant="outline" onClick={() => mark('skipped')} disabled={!step} data-testid="nav-skip" title="Come back to this later">
+            Skip <Kbd>s</Kbd>
+          </Button>
+          <Button onClick={() => mark('understood')} disabled={!step} data-testid="nav-understood">
+            <CheckIcon data-icon="inline-start" />
+            Understood <Kbd className="bg-primary-foreground/15 text-primary-foreground">u</Kbd>
+          </Button>
+          <Button variant="outline" onClick={() => move(1)} disabled={index === pages.length - 1} data-testid="nav-next">
+            Next <Kbd>j</Kbd>
+            <ArrowRightIcon data-icon="inline-end" />
+          </Button>
+        </footer>
+
+        {panel === 'history' ? <HistoryPanel session={session} highlight={highlight} onClose={() => setPanel('none')} /> : null}
+        {panel === 'qa' && !isExport ? <QaDrawer session={session} step={step} messages={step ? session.qa.messages.filter((m) => m.stepId === step.id) : []} onAsk={ask} onClose={() => setPanel('none')} /> : null}
+        {panel === 'keys' ? (
+          <Sheet open onOpenChange={(open) => !open && setPanel('none')}>
+            <SheetContent aria-describedby={undefined} data-testid="keys-panel">
+              <SheetHeader className="border-b">
+                <SheetTitle>Keyboard shortcuts</SheetTitle>
+              </SheetHeader>
+              <div className="flex-1 overflow-y-auto p-4">
+                <table className="w-full">
+                  <tbody>
+                    {KEYS.filter(([k]) => !(isExport && k === '?')).map(([k, label]) => (
+                      <tr key={k} className="border-b last:border-0">
+                        <td className="py-2 pr-4 whitespace-nowrap">
+                          <KbdGroup>
+                            {k.split(/\s+or\s+/).map((key, i) => (
+                              <Kbd key={i}>{key}</Kbd>
+                            ))}
+                          </KbdGroup>
+                        </td>
+                        <td className="py-2">{label}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-4 text-xs text-muted-foreground">Progress is saved in {isExport ? 'this browser' : '.review/state.json'} and restored when you come back.</p>
+              </div>
+            </SheetContent>
+          </Sheet>
+        ) : null}
+      </div>
+    </TooltipProvider>
   );
 }

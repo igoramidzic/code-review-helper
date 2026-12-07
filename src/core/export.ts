@@ -32,7 +32,7 @@ export function jsonForScript(data: unknown): string {
 
 /** Inline the built viewer's script and stylesheet and embed the session data. */
 export function buildExportHtml(indexHtml: string, js: string, css: string, session: SessionData, title: string): string {
-  const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+  const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
   const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let html = indexHtml
     .replace(/[ \t]*<script[^>]*\bsrc="[^"]*"[^>]*><\/script>\n?/g, '')
