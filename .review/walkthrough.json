@@ -3,18 +3,18 @@
     "schemaVersion": "1.0",
     "title": "Code Review Helper (crh), version 1",
     "base": {
-      "ref": "main",
-      "sha": "6946c816816430cc05b9dfd62c74d67ad04eaff2"
+      "ref": "origin/claude/relaxed-davinci-a7u5p7",
+      "sha": "136b5d991242ed1367fd095cb178d8c12dd680f0"
     },
     "head": {
       "ref": "crh-v1",
-      "sha": "38219779017a8397e56f1e5697bf246b36f12855"
+      "sha": "2717058519a705d25ba3f78b9922ce3790a210d6"
     },
     "source": {
       "mode": "refs"
     },
     "generator": "Claude Code / Claude Fable 5.2 (harness mode, from .review/generate-request.md)",
-    "createdAt": "2026-12-07T17:14:19Z",
+    "createdAt": "2026-12-07T17:21:41Z",
     "request": {
       "summary": "Build \"Code Review Helper\" (`crh`) from an empty repository: a local tool that turns a branch's changes into a guided, story-style walkthrough. It must work from a local git clone on a locked-down Windows laptop (no forge credentials, no browser extension, no admin rights, few mainstream npm dependencies, no native modules), send nothing anywhere except to a model provider the user configured, and be fully usable with no API key by exchanging files with whatever coding agent is at hand. Three pieces joined by files in `.review/`: a decision journal kept by the coding agent, a `walkthrough.json` checked by a deterministic coverage validator, and a local web viewer with progress and Q&A. Five milestones, each committed with tests passing; the journal is kept for this repository itself and this walkthrough is the acceptance test.",
       "evolution": [

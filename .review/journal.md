@@ -415,3 +415,10 @@ Posting comments back to GitLab/GitHub, multi-user review, hosting, authenticati
 
 - Files: scripts/make-sample-repo.mjs, scripts/make-sample-repo.d.mts, fixtures/sample/.review/journal.md, fixtures/sample/.review/walkthrough.json, tests/helpers.ts
 - Note: fixtures/sample/base and fixtures/sample/head are the two file trees; fixtures/sample/changes.diff is generated from them.
+
+## [D27] decision | 2026-12-07T17:21Z | Join the branch to the remote's base with a merge, and point the walkthrough at that base
+
+- Chosen: the remote's default branch holds one commit (the brief, `docs/IMPLEMENTATION_PROMPT.md`) and shared no history with this branch, which started from a local empty commit. The base was merged into the branch with `--allow-unrelated-histories`, and the walkthrough was regenerated with `crh prepare --base origin/claude/relaxed-davinci-a7u5p7`, so its base and head are the ones the pull request compares.
+- Alternatives: rebase the branch onto the remote base.
+- Why: a pull request needs common history. A merge keeps the five milestone commits as they were made; a rebase would have rewritten them. The change set is the same 118 files with the same line numbers.
+- Files: .review/walkthrough.json
