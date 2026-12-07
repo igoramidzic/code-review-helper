@@ -1,0 +1,228 @@
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import type { SourceSpec } from '../core/changeset';
+import { ChangeSetError, findRoot, loadChangeSet } from '../core/changeset';
+import { GitError } from '../core/git';
+import { packageVersion } from '../core/paths';
+import { formatValidation, runValidate } from '../core/validate';
+import { startServer } from '../server/server';
+import { annotateFile } from '../shared/render';
+import { walkthroughJsonSchema } from '../shared/schema';
+
+const HELP = `crh ${packageVersion()} - guided walkthroughs of code changes, reviewed from a local clone
+
+Usage: crh <command> [options]
+
+Commands
+  prepare     Write .review/generate-request.md for your coding agent to follow (no API key needed)
+  generate    Write .review/walkthrough.json by calling a configured model provider directly
+  validate    Check that the walkthrough covers every changed line of the real diff
+  view        Open the walkthrough in your browser (local server on 127.0.0.1)
+  export      Write a single self-contained, read-only HTML file
+  questions   List review questions waiting for an answer from your agent
+  install     Copy the agent instructions (journal, generate, answer) into a repository
+  config      Show which provider is configured and where the setting came from
+  schema      Print the walkthrough JSON Schema
+  diff        Print the change set with explicit old/new line numbers on every row
+
+Choosing the change set (prepare, generate; validate and view read it from the walkthrough)
+  --base <ref> --head <ref>   Compare two refs (default: merge-base of origin/main or origin/master with HEAD)
+  --worktree                  Uncommitted changes in the working tree, including untracked files
+  --patch <file>              A .diff or .patch file, e.g. a GitLab merge request URL with ".diff" appended
+
+Common options
+  --repo <dir>          Repository to work in (default: current directory)
+  --walkthrough <file>  Walkthrough file (default: .review/walkthrough.json)
+  -h, --help            Show help; "crh <command> --help" for one command
+  -v, --version         Show the version
+
+Run "crh <command> --help" for the options of one command.`;
+
+const COMMAND_HELP: Record<string, string> = {
+  validate: `crh validate [--snap] [--json] [--base <ref> --head <ref> | --worktree | --patch <file>]
+
+Parses the real diff and fails (exit code 1) if any changed line is neither inside a step
+anchor nor listed in "mechanical", or if a range points at lines that are not in the diff.
+
+  --snap   Move range endpoints that sit between hunks onto the nearest diff line, rewrite the file, then validate
+  --json   Print the result as JSON`,
+  view: `crh view [--port <n>] [--no-open]
+
+Starts a local server on 127.0.0.1 (random free port unless --port is given) and prints a URL
+containing a one-time token. Nothing is sent anywhere else.
+
+  --no-open   Do not try to open the browser; just print the URL`,
+  schema: `crh schema [--write <file>]
+
+Prints the JSON Schema of walkthrough.json, or writes it to a file.`,
+};
+
+interface Flags {
+  repo?: string;
+  walkthrough?: string;
+  base?: string;
+  head?: string;
+  worktree?: boolean;
+  patch?: string;
+  snap?: boolean;
+  json?: boolean;
+  port?: string;
+  'no-open'?: boolean;
+  write?: string;
+  help?: boolean;
+  version?: boolean;
+}
+
+export class UsageError extends Error {}
+
+function parse(argv: string[]): { command: string | undefined; flags: Flags; rest: string[] } {
+  try {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        repo: { type: 'string' },
+        walkthrough: { type: 'string' },
+        base: { type: 'string' },
+        head: { type: 'string' },
+        worktree: { type: 'boolean' },
+        patch: { type: 'string' },
+        snap: { type: 'boolean' },
+        json: { type: 'boolean' },
+        port: { type: 'string' },
+        'no-open': { type: 'boolean' },
+        write: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+        version: { type: 'boolean', short: 'v' },
+      },
+    });
+    return { command: positionals[0], flags: values as Flags, rest: positionals.slice(1) };
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+}
+
+/** The change set chosen on the command line, if any. */
+export function specFromFlags(flags: Flags, cwd: string): SourceSpec | undefined {
+  const chosen = [flags.patch !== undefined, flags.worktree === true, flags.base !== undefined || flags.head !== undefined].filter(Boolean).length;
+  if (chosen > 1) throw new UsageError('Choose one of --patch, --worktree, or --base/--head.');
+  if (flags.patch !== undefined) return { mode: 'patch', patchFile: path.resolve(cwd, flags.patch) };
+  if (flags.worktree) return { mode: 'worktree' };
+  if (flags.base !== undefined || flags.head !== undefined) {
+    return { mode: 'refs', ...(flags.base ? { base: flags.base } : {}), ...(flags.head ? { head: flags.head } : {}) };
+  }
+  return undefined;
+}
+
+function openBrowser(url: string): void {
+  // Best effort; the URL is always printed as well.
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try {
+    const child = spawn(cmd as string, args as string[], { stdio: 'ignore', detached: true, windowsHide: true });
+    child.on('error', () => undefined);
+    child.unref();
+  } catch {
+    // ignore
+  }
+}
+
+async function commandValidate(flags: Flags, root: string, cwd: string): Promise<number> {
+  const spec = specFromFlags(flags, cwd);
+  const result = await runValidate({
+    root,
+    ...(flags.walkthrough ? { walkthroughPath: path.resolve(cwd, flags.walkthrough) } : {}),
+    ...(spec ? { spec } : {}),
+    snap: flags.snap === true,
+  });
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: result.ok, problems: result.review.problems, diffError: result.review.diffError, stale: result.review.stale, snapped: result.snapped, coverage: result.coverage }, null, 2));
+  } else {
+    console.log(formatValidation(result));
+  }
+  return result.ok ? 0 : 1;
+}
+
+async function commandView(flags: Flags, root: string, cwd: string): Promise<number> {
+  const spec = specFromFlags(flags, cwd);
+  const server = await startServer({
+    root,
+    ...(flags.walkthrough ? { walkthroughPath: path.resolve(cwd, flags.walkthrough) } : {}),
+    ...(spec ? { spec } : {}),
+    ...(flags.port ? { port: Number(flags.port) } : {}),
+  });
+  console.log(`Reviewing ${root}`);
+  console.log(`\n  ${server.url}\n`);
+  console.log('Served on 127.0.0.1 only. The token in the URL keeps other local users and programs out.');
+  console.log('Press Ctrl+C to stop.');
+  if (!flags['no-open']) openBrowser(server.url);
+  await new Promise<void>((resolve) => {
+    const stop = () => void server.close().then(resolve);
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
+  return 0;
+}
+
+async function commandDiff(flags: Flags, root: string, cwd: string): Promise<number> {
+  const cs = await loadChangeSet(root, specFromFlags(flags, cwd) ?? { mode: 'refs' });
+  process.stdout.write(`${cs.diff.files.map(annotateFile).join('\n')}\n`);
+  return 0;
+}
+
+async function commandSchema(flags: Flags, cwd: string): Promise<number> {
+  const text = `${JSON.stringify(walkthroughJsonSchema(), null, 2)}\n`;
+  if (flags.write) {
+    const target = path.resolve(cwd, flags.write);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, text, 'utf8');
+    console.log(`Wrote ${target}`);
+  } else {
+    process.stdout.write(text);
+  }
+  return 0;
+}
+
+export async function run(argv: string[], cwd = process.cwd()): Promise<number> {
+  const { command, flags } = parse(argv);
+  if (flags.version) {
+    console.log(packageVersion());
+    return 0;
+  }
+  if (!command || command === 'help' || (flags.help && !COMMAND_HELP[command])) {
+    console.log(HELP);
+    return command || flags.help ? 0 : 1;
+  }
+  if (flags.help) {
+    console.log(COMMAND_HELP[command]);
+    return 0;
+  }
+  const start = path.resolve(cwd, flags.repo ?? '.');
+  const { root } = await findRoot(start);
+  switch (command) {
+    case 'validate':
+      return commandValidate(flags, root, cwd);
+    case 'view':
+      return commandView(flags, root, cwd);
+    case 'schema':
+      return commandSchema(flags, cwd);
+    case 'diff':
+      return commandDiff(flags, root, cwd);
+    default:
+      throw new UsageError(`Unknown command "${command}". Run "crh --help".`);
+  }
+}
+
+/** Run the CLI and turn known failures into a one-line message. Returns the process exit code. */
+export async function main(argv: string[], cwd = process.cwd()): Promise<number> {
+  try {
+    return await run(argv, cwd);
+  } catch (err) {
+    if (err instanceof UsageError || err instanceof ChangeSetError || err instanceof GitError) {
+      console.error(`crh: ${err.message}`);
+      return 2;
+    }
+    throw err;
+  }
+}
